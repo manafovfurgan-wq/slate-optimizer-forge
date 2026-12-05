@@ -1,14 +1,31 @@
 package com.slate;
 
+import com.slate.core.Module;
 import com.slate.core.SlateClient;
 import com.slate.core.SlateInput;
 import com.slate.manager.ProfileManager;
+import com.slate.module.combat.AimAssistModule;
+import com.slate.module.combat.AutoClickerModule;
+import com.slate.module.combat.InstantWTapModule;
+import com.slate.module.combat.JumpResetModule;
+import com.slate.module.combat.NoHitDelayModule;
+import com.slate.module.esp.Esp2DModule;
+import com.slate.module.esp.HitboxesModule;
+import com.slate.module.esp.InvisibleHitboxModule;
+import com.slate.module.esp.ItemEspModule;
+import com.slate.module.esp.MobEspModule;
+import com.slate.module.esp.NametagsModule;
+import com.slate.module.movement.GodPlaceModule;
+import com.slate.module.movement.InvWalkModule;
+import com.slate.module.movement.NoJumpDelayModule;
 import com.slate.module.movement.ToggleSprintModule;
 import com.slate.ui.SlateClickGuiScreen;
 import net.minecraft.client.Minecraft;
+import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.util.ChatComponentText;
 import net.minecraftforge.client.event.ClientChatReceivedEvent;
 import net.minecraftforge.client.event.RenderGameOverlayEvent;
+import net.minecraftforge.client.event.RenderLivingEvent;
 import net.minecraftforge.client.event.RenderWorldLastEvent;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.fml.common.Mod;
@@ -27,8 +44,28 @@ public class SlateMod {
 
     @Mod.EventHandler
     public void init(FMLInitializationEvent event) {
-        // Register initial Movement module for Stage 2 live UI inspection
-        SlateClient.get().registerModule(new ToggleSprintModule());
+        SlateClient client = SlateClient.get();
+
+        // Combat
+        client.registerModule(new AimAssistModule());
+        client.registerModule(new AutoClickerModule());
+        client.registerModule(new JumpResetModule());
+        client.registerModule(new InstantWTapModule());
+        client.registerModule(new NoHitDelayModule());
+
+        // Movement
+        client.registerModule(new ToggleSprintModule());
+        client.registerModule(new InvWalkModule());
+        client.registerModule(new GodPlaceModule());
+        client.registerModule(new NoJumpDelayModule());
+
+        // ESP
+        client.registerModule(new Esp2DModule());
+        client.registerModule(new HitboxesModule());
+        client.registerModule(new NametagsModule());
+        client.registerModule(new InvisibleHitboxModule());
+        client.registerModule(new ItemEspModule());
+        client.registerModule(new MobEspModule());
 
         ProfileManager.get().init();
 
@@ -55,7 +92,7 @@ public class SlateMod {
             sentWelcome = true;
             String mixinStatus = mixinVerified ? "\u00A7aOK" : "\u00A7eFallback";
             mc.thePlayer.addChatMessage(new ChatComponentText(
-                    "\u00A78[\u00A77Slate.gg\u00A78] \u00A7fStage 2 UI loaded \u00A78| \u00A77Double-tap \u00A7fP \u00A77to open \u00A78| \u00A77Mixins: " + mixinStatus
+                    "\u00A78[\u00A77Slate.gg\u00A78] \u00A7fStage 4A loaded \u00A78| \u00A77Double-tap \u00A7fP \u00A78| \u00A77Mixins: " + mixinStatus
             ));
         }
 
@@ -81,6 +118,15 @@ public class SlateMod {
         Minecraft mc = Minecraft.getMinecraft();
         if (mc == null || mc.thePlayer == null) return;
         SlateClient.get().onRender3D(mc, event.partialTicks);
+    }
+
+    @SubscribeEvent
+    public void onRenderName(RenderLivingEvent.Specials.Pre event) {
+        if (!(event.entity instanceof EntityPlayer)) return;
+        Module m = SlateClient.get().getModuleById("nametags");
+        if (m instanceof NametagsModule && m.isEnabled() && ((NametagsModule) m).hideVanilla.get()) {
+            event.setCanceled(true);
+        }
     }
 
     @SubscribeEvent
