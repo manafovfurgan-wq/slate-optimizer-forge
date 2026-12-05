@@ -18,7 +18,6 @@ import com.slate.module.esp.NametagsModule;
 import com.slate.module.movement.GodPlaceModule;
 import com.slate.module.movement.InvWalkModule;
 import com.slate.module.movement.NoJumpDelayModule;
-import com.slate.module.movement.ToggleSprintModule;
 import com.slate.ui.SlateClickGuiScreen;
 import net.minecraft.client.Minecraft;
 import net.minecraft.entity.player.EntityPlayer;
@@ -54,7 +53,6 @@ public class SlateMod {
         client.registerModule(new NoHitDelayModule());
 
         // Movement
-        client.registerModule(new ToggleSprintModule());
         client.registerModule(new InvWalkModule());
         client.registerModule(new GodPlaceModule());
         client.registerModule(new NoJumpDelayModule());
