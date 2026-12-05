@@ -57,6 +57,33 @@ public class PanicModule extends Module {
                 "- Restore on Untoggle optionally brings back only the checked modules that were previously ON.");
     }
 
+    public void applyPresetCombat() {
+        targetModules.clear();
+        for (Module m : SlateClient.get().getModules()) {
+            if (m != this && m.category == Category.COMBAT) {
+                targetModules.setSelected(m.id, true);
+            }
+        }
+    }
+
+    public void applyPresetEsp() {
+        targetModules.clear();
+        for (Module m : SlateClient.get().getModules()) {
+            if (m != this && m.category == Category.ESP) {
+                targetModules.setSelected(m.id, true);
+            }
+        }
+    }
+
+    public void applyPresetVisuals() {
+        targetModules.clear();
+        for (Module m : SlateClient.get().getModules()) {
+            if (m != this && (m.category == Category.VISUALS || m.category == Category.ANIMATIONS)) {
+                targetModules.setSelected(m.id, true);
+            }
+        }
+    }
+
     @Override
     public void onEnable() {
         if (panicActive) return;
