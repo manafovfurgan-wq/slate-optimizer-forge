@@ -727,7 +727,6 @@ public class SlateClickGuiScreen extends GuiScreen {
             }
         }
 
-        // Module-specific quick actions for Local Nicker and Panic
         if (m instanceof LocalNickerModule) {
             float half = (width - 4.0F) * 0.5F;
             boolean hRnd = SlateRender2D.isInside(lmx, lmy, x, y, half, 14);
@@ -776,7 +775,6 @@ public class SlateClickGuiScreen extends GuiScreen {
         float bw = w.width - 12.0F;
         boolean blink = ((System.currentTimeMillis() / 500L) % 2L == 0L);
 
-        // Label input
         SlateRender2D.drawRoundedRect(x, y, bw, 15, 3.5D, SlateTheme.withAlpha(SlateTheme.BG_CONTROL, alpha));
         if (macroInputField == 1) SlateRender2D.drawRoundedOutline(x, y, bw, 15, 3.5D, 1.0F, SlateTheme.withAlpha(accent, alpha));
         String lDisp = macroLabelInput.isEmpty() && macroInputField != 1 ? "Label (e.g. GG)..." : macroLabelInput + (macroInputField == 1 && blink ? "|" : "");
@@ -784,7 +782,6 @@ public class SlateClickGuiScreen extends GuiScreen {
                 SlateTheme.withAlpha(macroLabelInput.isEmpty() && macroInputField != 1 ? SlateTheme.TEXT_MUTED : SlateTheme.TEXT_PRIMARY, alpha));
         y += 17.0F;
 
-        // Command/Message input
         SlateRender2D.drawRoundedRect(x, y, bw, 15, 3.5D, SlateTheme.withAlpha(SlateTheme.BG_CONTROL, alpha));
         if (macroInputField == 2) SlateRender2D.drawRoundedOutline(x, y, bw, 15, 3.5D, 1.0F, SlateTheme.withAlpha(accent, alpha));
         String mDisp = macroMsgInput.isEmpty() && macroInputField != 2 ? "Chat / cmd (e.g. /who)..." : macroMsgInput + (macroInputField == 2 && blink ? "|" : "");
@@ -792,7 +789,6 @@ public class SlateClickGuiScreen extends GuiScreen {
                 SlateTheme.withAlpha(macroMsgInput.isEmpty() && macroInputField != 2 ? SlateTheme.TEXT_MUTED : SlateTheme.TEXT_PRIMARY, alpha));
         y += 17.0F;
 
-        // Cooldown input + Create button
         float cw = bw - 42.0F;
         SlateRender2D.drawRoundedRect(x, y, cw, 15, 3.5D, SlateTheme.withAlpha(SlateTheme.BG_CONTROL, alpha));
         if (macroInputField == 3) SlateRender2D.drawRoundedOutline(x, y, cw, 15, 3.5D, 1.0F, SlateTheme.withAlpha(accent, alpha));
@@ -814,7 +810,8 @@ public class SlateClickGuiScreen extends GuiScreen {
             MacroManager.MacroEntry me = macros.get(i);
             boolean hRow = SlateRender2D.isInside(lmx, lmy, x, y, bw, 16);
             SlateRender2D.drawRoundedRect(x, y, bw, 15, 3.5D, SlateTheme.withAlpha(hRow ? SlateTheme.BG_HOVER : SlateTheme.BG_SURFACE, alpha));
-            small.drawString(small.trimToWidth(me.label, bw - 56.0F), x + 4, small.centerY(y, 15.0F), SlateTheme.withAlpha(SlateTheme.TEXT_PRIMARY, alpha));
+            small.drawString(small.trimToWidth(me.label, bw - 56.0F), x + 4, small.centerY(y, 15.0F),
+                    SlateTheme.withAlpha(me.enabled ? SlateTheme.TEXT_PRIMARY : SlateTheme.TEXT_MUTED, alpha));
 
             String kTxt = (listeningMacroIndex == i) ? "..." : SlateInput.getBindName(me.keyCode);
             small.drawString(kTxt, x + bw - 28.0F - small.getStringWidth(kTxt), small.centerY(y, 15.0F),
@@ -1629,11 +1626,11 @@ public class SlateClickGuiScreen extends GuiScreen {
             String msg = macroMsgInput.trim();
             if (!msg.isEmpty()) {
                 String lbl = macroLabelInput.trim().isEmpty() ? msg : macroLabelInput.trim();
-                long cd = 1000L;
+                int cd = 1000;
                 try {
-                    cd = Long.parseLong(macroCooldownInput.trim());
+                    cd = Integer.parseInt(macroCooldownInput.trim());
                 } catch (Throwable ignored) {}
-                MacroManager.get().addMacro(lbl, msg, cd, 0L);
+                MacroManager.get().addMacro(lbl, msg, 0, cd);
                 macroLabelInput = "";
                 macroMsgInput = "";
                 macroInputField = 0;
@@ -1658,7 +1655,8 @@ public class SlateClickGuiScreen extends GuiScreen {
                         listeningMacroIndex = i;
                     }
                 } else {
-                    MacroManager.get().executeMacro(me, this.mc);
+                    MacroManager.get().toggleMacro(i);
+                    showStatus(me.label + (me.enabled ? " enabled" : " disabled"));
                 }
                 return;
             }
@@ -1751,6 +1749,7 @@ public class SlateClickGuiScreen extends GuiScreen {
         y += 18.0F;
         if (SlateRender2D.isInside(lmx, lmy, x, y, bw, 16)) { c.showTooltips = !c.showTooltips; return; }
         y += 18.0F;
+        String[] speeds = new String[]{"Snappy", "Smooth", "Instant"};
         if (SlateRender2D.isInside(lmx, lmy, x, y, bw, 16)) { c.animationSpeedMode = (c.animationSpeedMode + 1) % 3; return; }
         y += 18.0F;
         if (SlateRender2D.isInside(lmx, lmy, x, y, bw, 16)) { c.rememberWindowPositions = !c.rememberWindowPositions; return; }
@@ -1841,11 +1840,11 @@ public class SlateClickGuiScreen extends GuiScreen {
         if (macroInputField != 0) {
             if (keyCode == Keyboard.KEY_RETURN && !macroMsgInput.trim().isEmpty()) {
                 String lbl = macroLabelInput.trim().isEmpty() ? macroMsgInput.trim() : macroLabelInput.trim();
-                long cd = 1000L;
+                int cd = 1000;
                 try {
-                    cd = Long.parseLong(macroCooldownInput.trim());
+                    cd = Integer.parseInt(macroCooldownInput.trim());
                 } catch (Throwable ignored) {}
-                MacroManager.get().addMacro(lbl, macroMsgInput.trim(), cd, 0L);
+                MacroManager.get().addMacro(lbl, macroMsgInput.trim(), 0, cd);
                 macroLabelInput = "";
                 macroMsgInput = "";
                 macroInputField = 0;
