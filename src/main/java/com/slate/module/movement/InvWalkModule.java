@@ -28,7 +28,7 @@ public class InvWalkModule extends Module {
     public InvWalkModule() {
         super("inv_walk", "InvWalk", Category.MOVEMENT,
                 "Walk, jump, sprint, and rotate camera while refilling potions or organizing inventory.\n\n" +
-                "Hard-guarded against Chat, Signs, Anvils, Command Blocks, Books, and Slate.gg text inputs. Always cleanly releases keys on disable.");
+                "Hard-guarded against Chat, Signs, Anvils, Command Blocks, Books, and Slate.gg text inputs. Cleanly releases all keys on disable.");
     }
 
     @Override
