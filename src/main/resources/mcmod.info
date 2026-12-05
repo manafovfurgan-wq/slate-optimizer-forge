@@ -1,0 +1,12 @@
+[
+  {
+    "modid": "slate",
+    "name": "SlateOptimizer",
+    "description": "Slate.gg / SlateOptimizer - Minimalist 1.8.9 QoL & PvP Forge Modules",
+    "version": "1.0.0",
+    "mcversion": "1.8.9",
+    "url": "https://getslate.xyz",
+    "authorList": ["SlateOptimizer", "Thewier"],
+    "credits": "OnceBest"
+  }
+]
