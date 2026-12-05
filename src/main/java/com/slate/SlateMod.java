@@ -1,7 +1,13 @@
 package com.slate;
 
+import com.slate.core.SlateClient;
+import com.slate.core.SlateInput;
+import com.slate.manager.ProfileManager;
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.ChatComponentText;
+import net.minecraftforge.client.event.ClientChatReceivedEvent;
+import net.minecraftforge.client.event.RenderGameOverlayEvent;
+import net.minecraftforge.client.event.RenderWorldLastEvent;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.common.event.FMLInitializationEvent;
@@ -19,20 +25,68 @@ public class SlateMod {
 
     @Mod.EventHandler
     public void init(FMLInitializationEvent event) {
-        System.out.println("[SlateOptimizer] Stage 0 initialized on 1.8.9 Forge!");
+        ProfileManager.get().init();
+
+        // Placeholder action until Stage 2 ClickGUI is attached
+        SlateInput.setMenuOpenAction(new Runnable() {
+            @Override
+            public void run() {
+                Minecraft mc = Minecraft.getMinecraft();
+                if (mc != null && mc.thePlayer != null) {
+                    mc.thePlayer.addChatMessage(new ChatComponentText(
+                            "\u00A78[\u00A77Slate.gg\u00A78] \u00A7fDouble-tap P detected! (Stage 2 GUI mounts here)"
+                    ));
+                }
+            }
+        });
+
         MinecraftForge.EVENT_BUS.register(this);
     }
 
     @SubscribeEvent
     public void onClientTick(TickEvent.ClientTickEvent event) {
-        if (event.phase != TickEvent.Phase.END || sentWelcome) return;
+        if (event.phase != TickEvent.Phase.END) return;
         Minecraft mc = Minecraft.getMinecraft();
-        if (mc != null && mc.thePlayer != null) {
+        if (mc == null || mc.thePlayer == null) return;
+
+        if (!sentWelcome) {
             sentWelcome = true;
             String mixinStatus = mixinVerified ? "\u00A7aOK" : "\u00A7eFallback";
             mc.thePlayer.addChatMessage(new ChatComponentText(
-                    "\u00A78[\u00A77Slate.gg\u00A78] \u00A7fStage 0 loaded \u00A78| \u00A77Mixins: " + mixinStatus
+                    "\u00A78[\u00A77Slate.gg\u00A78] \u00A7fStage 1 Core loaded \u00A78| \u00A77Mixins: " + mixinStatus
             ));
         }
+
+        SlateInput.poll(mc);
+        SlateClient.get().onClientTick(mc);
+    }
+
+    @SubscribeEvent
+    public void onRender2D(RenderGameOverlayEvent.Post event) {
+        if (event.type != RenderGameOverlayEvent.ElementType.TEXT) return;
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc == null || mc.thePlayer == null) return;
+        SlateClient.get().onRender2D(
+                mc,
+                event.resolution.getScaledWidth(),
+                event.resolution.getScaledHeight(),
+                event.partialTicks
+        );
+    }
+
+    @SubscribeEvent
+    public void onRender3D(RenderWorldLastEvent event) {
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc == null || mc.thePlayer == null) return;
+        SlateClient.get().onRender3D(mc, event.partialTicks);
+    }
+
+    @SubscribeEvent
+    public void onChat(ClientChatReceivedEvent event) {
+        if (event.message == null) return;
+        SlateClient.get().onChatMessage(
+                event.message.getFormattedText(),
+                event.message.getUnformattedText()
+        );
     }
 }
