@@ -66,6 +66,14 @@ public class LocalNickerModule extends Module {
         aliasCounter = 1;
     }
 
+    public void clearAliases() {
+        resetAliases();
+    }
+
+    public String rewriteText(String input) {
+        return sanitizeText(input);
+    }
+
     public String sanitizeText(String input) {
         if (!isEnabled() || input == null || input.isEmpty()) return input;
         Minecraft mc = Minecraft.getMinecraft();
