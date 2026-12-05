@@ -14,14 +14,25 @@ public class SlateClient {
     private static final SlateClient INSTANCE = new SlateClient();
     private final List<Module> modules = new ArrayList<Module>();
 
-    // Global UI & Theme Settings (Monochrome Graphite defaults)
+    // Global UI & Theme Settings
     public int menuKeyCode = Keyboard.KEY_P;
     public boolean menuDoubleTap = true;
+    public int profileCycleKeyCode = 0; // Unbound by default; set in Profiles or UI & Theme
     public boolean blurBackground = true;
     public float blurRadius = 20.0F;
     public float uiOpacity = 0.94F;
     public int animationSpeedMode = 1; // 0 = Snappy, 1 = Smooth, 2 = Instant
     public boolean rememberWindowPositions = true;
+
+    // Chroma RGB & Visual Polish Settings
+    public boolean chromaActiveAccent = true;
+    public float chromaSpeed = 1.0F;
+    public boolean cursorGlow = true;
+    public boolean showTooltips = true;
+
+    // Lightweight In-Game HUD Toast (e.g., for Profile Cycle Hotkey)
+    private String hudToastText = "";
+    private long hudToastUntilMs = 0L;
 
     private SlateClient() {}
 
@@ -40,11 +51,17 @@ public class SlateClient {
     }
 
     public List<Module> getModulesByCategory(Category category) {
-        List<Module> out = new ArrayList<Module>();
+        List<Module> favs = new ArrayList<Module>();
+        List<Module> normal = new ArrayList<Module>();
         for (int i = 0; i < modules.size(); i++) {
-            if (modules.get(i).category == category) out.add(modules.get(i));
+            Module m = modules.get(i);
+            if (m.category == category) {
+                if (m.isFavorite()) favs.add(m);
+                else normal.add(m);
+            }
         }
-        return out;
+        favs.addAll(normal);
+        return favs;
     }
 
     public Module getModuleById(String id) {
@@ -61,6 +78,32 @@ public class SlateClient {
             if (m.category == category && m.isEnabled()) count++;
         }
         return count;
+    }
+
+    public void setAllLegitMode(boolean enable) {
+        for (int i = 0; i < modules.size(); i++) {
+            Module m = modules.get(i);
+            if (m.hasLegitPreset()) {
+                m.setLegitMode(enable);
+            }
+        }
+    }
+
+    public boolean isAnyLegitModeActive() {
+        for (int i = 0; i < modules.size(); i++) {
+            if (modules.get(i).isLegitMode()) return true;
+        }
+        return false;
+    }
+
+    public void showHudToast(String text) {
+        this.hudToastText = (text == null) ? "" : text;
+        this.hudToastUntilMs = System.currentTimeMillis() + 2000L;
+    }
+
+    public String getActiveHudToast() {
+        if (hudToastText.isEmpty() || System.currentTimeMillis() > hudToastUntilMs) return "";
+        return hudToastText;
     }
 
     public void onClientTick(Minecraft mc) {
