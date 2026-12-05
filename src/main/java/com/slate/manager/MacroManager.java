@@ -94,6 +94,14 @@ public class MacroManager {
             save();
         }
     }
+    public void fireMacro(MacroEntry m, Minecraft mc) {
+        if (m == null || mc == null || mc.thePlayer == null || m.message.trim().isEmpty()) return;
+        long now = System.currentTimeMillis();
+        if (now - m.lastFiredMs >= m.cooldownMs) {
+            m.lastFiredMs = now;
+            mc.thePlayer.sendChatMessage(m.message.trim());
+        }
+    }
 
     public void pollInGame(Minecraft mc) {
         if (mc == null || mc.thePlayer == null || mc.currentScreen != null) return;
