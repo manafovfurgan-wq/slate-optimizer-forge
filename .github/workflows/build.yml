@@ -1,0 +1,40 @@
+name: Build SlateOptimizer (1.8.9 Forge)
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 8 (for 1.8.9 compilation)
+        uses: actions/setup-java@v4
+        with:
+          java-version: '8'
+          distribution: 'temurin'
+
+      - name: Set up JDK 17 (for Gradle & Loom)
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Set up Gradle (with cache)
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.5'
+
+      - name: Build Mod JAR
+        run: gradle build --no-daemon
+
+      - name: Upload SlateOptimizer JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: SlateOptimizer-1.8.9-Forge
+          path: build/libs/slate-*.jar
