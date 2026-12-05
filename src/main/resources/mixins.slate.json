@@ -1,0 +1,10 @@
+{
+  "required": false,
+  "minVersion": "0.7.11",
+  "package": "com.slate.mixin",
+  "refmap": "mixins.slate.refmap.json",
+  "compatibilityLevel": "JAVA_8",
+  "client": [
+    "MixinMinecraft"
+  ]
+}
