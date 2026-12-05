@@ -16,8 +16,11 @@ public class InvisibleHitboxModule extends Module {
     public final Setting.NumberSetting width = register(new Setting.NumberSetting("w", "Line Width", "Stroke thickness.", 1.0D, 6.0D, 2.2D, 0.2D, "px"));
     public final Setting.BoolSetting fill = register(new Setting.BoolSetting("fill", "Inner Fill", "Subtle translucent inner box.", true));
     public final Setting.NumberSetting fillOpacity = register(new Setting.NumberSetting("fill_op", "Fill Opacity", "Inner fill transparency.", 5.0D, 80.0D, 16.0D, 2.0D, "%"));
-    public final Setting.BoolSetting throughWalls = register(new Setting.BoolSetting("walls", "Through Walls", "Show invisible hitboxes through walls.", false));
+    public final Setting.BoolSetting throughBlocks = register(new Setting.BoolSetting("walls", "Through Blocks", "Show invisible hitboxes through walls.", false));
+    public final Setting.BoolSetting throughEntities = register(new Setting.BoolSetting("ents", "Through Entities", "Show invisible hitboxes behind other entities.", true));
     public final Setting.NumberSetting range = register(new Setting.NumberSetting("range", "Render Range", "Distance cutoff.", 4.0D, 128.0D, 56.0D, 4.0D, "m"));
+    public final Setting.BoolSetting distanceFade = register(new Setting.BoolSetting("fade_on", "Distance Fade", "Smoothly lowers opacity at longer distances.", true));
+    public final Setting.RangeSetting fadeRange = register(new Setting.RangeSetting("fade_r", "Fade Distance", "Full opacity up to Min, fades out by Max.", 4.0D, 128.0D, 22.0D, 56.0D, 4.0D, "m"));
     public final Setting.BoolSetting playersOnly = register(new Setting.BoolSetting("players", "Players Only", "Ignores invisible armor stands/holograms.", true));
 
     public InvisibleHitboxModule() {
@@ -30,19 +33,24 @@ public class InvisibleHitboxModule extends Module {
         if (!isEnabled() || mc == null || mc.thePlayer == null || mc.theWorld == null) return;
         double maxR = range.get();
 
-        SlateRender3D.begin3D(throughWalls.get(), width.getFloat());
+        SlateRender3D.begin3D(throughBlocks.get(), width.getFloat());
         for (Entity e : mc.theWorld.loadedEntityList) {
             if (e == null || e == mc.thePlayer || e.isDead || !e.isInvisible()) continue;
             if (playersOnly.get() && !(e instanceof EntityPlayer)) continue;
             if (!playersOnly.get() && !(e instanceof EntityLivingBase)) continue;
-            if (mc.thePlayer.getDistanceToEntity(e) > maxR) continue;
+            double dist = mc.thePlayer.getDistanceToEntity(e);
+            if (dist > maxR) continue;
+            if (!SlateRender3D.canSeeEntity(mc, e, throughBlocks.get(), throughEntities.get())) continue;
+
+            float fade = SlateRender3D.computeFadeAlpha(dist, distanceFade.get(), fadeRange.getLow(), fadeRange.getHigh());
+            if (fade <= 0.02F) continue;
 
             AxisAlignedBB bb = SlateRender3D.getInterpolatedBB(mc, e, partialTicks);
             if (fill.get()) {
-                SlateRender3D.drawBoxFilled(bb, SlateTheme.withAlpha(color.resolveRgb(0.0F), fillOpacity.getFloat() / 100.0F));
+                SlateRender3D.drawBoxFilled(bb, SlateTheme.withAlpha(color.resolveRgb(0.0F), (fillOpacity.getFloat() / 100.0F) * fade));
             }
-            SlateRender3D.drawBoxOutline(bb, color.resolveArgb(0.0F));
+            SlateRender3D.drawBoxOutline(bb, SlateTheme.withAlpha(color.resolveRgb(0.0F), (color.getOpacity() / 100.0F) * fade));
         }
-        SlateRender3D.end3D(throughWalls.get());
+        SlateRender3D.end3D(throughBlocks.get());
     }
 }
