@@ -6,9 +6,12 @@ import com.slate.core.Setting;
 import com.slate.core.SlateClient;
 import com.slate.core.SlateInput;
 import com.slate.manager.ProfileManager;
+import com.slate.mixin.ISlateEntityRenderer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.renderer.GlStateManager;
+import net.minecraft.client.renderer.OpenGlHelper;
+import net.minecraft.util.ResourceLocation;
 import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
 import org.lwjgl.opengl.GL11;
@@ -29,6 +32,8 @@ public class SlateClickGuiScreen extends GuiScreen {
     private final SpringAnim menuSpring = new SpringAnim(0.0F);
     private boolean closing = false;
     private long lastFrameNanos = 0L;
+    private boolean blurShaderActive = false;
+    private static final ResourceLocation BLUR_SHADER = new ResourceLocation("shaders/post/blur.json");
 
     // Dragging state
     private SlateWindow draggingWindow = null;
@@ -79,6 +84,7 @@ public class SlateClickGuiScreen extends GuiScreen {
         menuSpring.setTarget(1.0F);
         lastFrameNanos = System.nanoTime();
         ensureWindowsCreated();
+        applyBlurShader(SlateClient.get().blurBackground);
 
         // Trigger smooth entry on already-open windows
         for (int i = 0; i < WINDOWS.size(); i++) {
@@ -91,10 +97,28 @@ public class SlateClickGuiScreen extends GuiScreen {
 
     @Override
     public void onGuiClosed() {
+        applyBlurShader(false);
         Keyboard.enableRepeatEvents(false);
         textInputFocused = false;
         saveWindowLayout();
         ProfileManager.get().saveActiveProfile();
+    }
+
+    private void applyBlurShader(boolean enable) {
+        try {
+            if (this.mc == null || this.mc.entityRenderer == null) return;
+            if (enable && OpenGlHelper.shadersSupported && this.mc.entityRenderer instanceof ISlateEntityRenderer) {
+                if (!blurShaderActive) {
+                    ((ISlateEntityRenderer) this.mc.entityRenderer).slate$loadShader(BLUR_SHADER);
+                    blurShaderActive = true;
+                }
+            } else if (!enable && blurShaderActive) {
+                this.mc.entityRenderer.stopUseShader();
+                blurShaderActive = false;
+            }
+        } catch (Throwable ignored) {
+            blurShaderActive = false;
+        }
     }
 
     private void requestClose() {
@@ -118,22 +142,22 @@ public class SlateClickGuiScreen extends GuiScreen {
         // Master Hub anchored at Left-Middle by default
         float hubH = 265.0F;
         float hubY = Math.max(24.0F, (this.height - hubH) * 0.5F);
-        WINDOWS.add(new SlateWindow("hub", SlateClient.CLIENT_NAME, SlateWindow.Kind.MASTER_HUB, null, 18.0F, hubY, 134.0F, 320.0F, true));
+        WINDOWS.add(new SlateWindow("hub", SlateClient.CLIENT_NAME, SlateWindow.Kind.MASTER_HUB, null, 18.0F, hubY, 148.0F, 320.0F, true));
 
         // Category Windows (free-floating, closed by default until opened from Hub)
         Category[] cats = Category.values();
         for (int i = 0; i < cats.length; i++) {
             Category c = cats[i];
-            float wx = 166.0F + (i % 3) * 156.0F;
+            float wx = 180.0F + (i % 3) * 156.0F;
             float wy = 28.0F + (i / 3) * 42.0F;
             WINDOWS.add(new SlateWindow("cat_" + c.name().toLowerCase(), c.displayName, SlateWindow.Kind.CATEGORY, c, wx, wy, 148.0F, 260.0F, false));
         }
 
         // Management Windows
-        WINDOWS.add(new SlateWindow("profiles", "Profiles", SlateWindow.Kind.PROFILES, null, 166.0F, 64.0F, 158.0F, 240.0F, false));
-        WINDOWS.add(new SlateWindow("macros", "Macros", SlateWindow.Kind.MACROS, null, 182.0F, 80.0F, 158.0F, 200.0F, false));
-        WINDOWS.add(new SlateWindow("ui_theme", "UI & Theme", SlateWindow.Kind.UI_THEME, null, 198.0F, 64.0F, 168.0F, 250.0F, false));
-        WINDOWS.add(new SlateWindow("credits", "Credits", SlateWindow.Kind.CREDITS, null, 214.0F, 96.0F, 156.0F, 150.0F, false));
+        WINDOWS.add(new SlateWindow("profiles", "Profiles", SlateWindow.Kind.PROFILES, null, 180.0F, 64.0F, 158.0F, 240.0F, false));
+        WINDOWS.add(new SlateWindow("macros", "Macros", SlateWindow.Kind.MACROS, null, 196.0F, 80.0F, 158.0F, 200.0F, false));
+        WINDOWS.add(new SlateWindow("ui_theme", "UI & Theme", SlateWindow.Kind.UI_THEME, null, 212.0F, 64.0F, 168.0F, 250.0F, false));
+        WINDOWS.add(new SlateWindow("credits", "Credits", SlateWindow.Kind.CREDITS, null, 228.0F, 96.0F, 156.0F, 150.0F, false));
 
         // Restore saved coordinates if enabled
         if (SlateClient.get().rememberWindowPositions) {
@@ -215,7 +239,7 @@ public class SlateClickGuiScreen extends GuiScreen {
 
         // 1. Frosted Backdrop Dim & Blur Veil (scales cleanly with spring progress)
         if (SlateClient.get().blurBackground) {
-            SlateRender2D.drawRect(0, 0, this.width, this.height, SlateTheme.withAlpha(0x0A0B0E, 0.48F * p));
+            SlateRender2D.drawRect(0, 0, this.width, this.height, SlateTheme.withAlpha(0x0A0B0E, 0.42F * p));
         } else {
             SlateRender2D.drawRect(0, 0, this.width, this.height, SlateTheme.withAlpha(0x0A0B0E, 0.22F * p));
         }
@@ -277,14 +301,9 @@ public class SlateClickGuiScreen extends GuiScreen {
         int lmx = mx - Math.round(w.x);
         int lmy = my - Math.round(w.y + yOff);
 
-        // Elevation Drop Shadow
-        SlateRender2D.drawElevationShadow(0, 0, w.width, totalH, SlateTheme.CORNER_RADIUS, progress, alpha);
-
-        // Window Body + Header
-        SlateRender2D.drawRoundedRect(0, 0, w.width, totalH, SlateTheme.CORNER_RADIUS, SlateTheme.windowBg(alpha));
-        SlateRender2D.drawRoundedRect(0, 0, w.width, headerH, SlateTheme.CORNER_RADIUS, SlateTheme.headerBg(alpha));
-        SlateRender2D.drawRect(0, headerH - 6, w.width, 6, SlateTheme.headerBg(alpha));
-        SlateRender2D.drawRect(6, headerH, w.width - 12, 1, SlateTheme.withAlpha(0xFFFFFF, 0.08F * alpha));
+        // Frosted Glass Panel + Subtle Header Divider
+        SlateRender2D.drawFrostedWindowPanel(0, 0, w.width, totalH, SlateTheme.CORNER_RADIUS, progress, alpha);
+        SlateRender2D.drawRect(6, headerH, w.width - 12, 1, SlateTheme.withAlpha(0xFFFFFF, 0.09F * alpha));
 
         // Title
         SlateFontRenderer.bold().drawString(w.title, 9.0F, 7.5F, SlateTheme.withAlpha(SlateTheme.TEXT_PRIMARY, alpha));
@@ -302,7 +321,7 @@ public class SlateClickGuiScreen extends GuiScreen {
         SlateFontRenderer.bold().drawCenteredString("x", w.width - 11.5F, 6.5F, SlateTheme.withAlpha(xCol, alpha));
 
         // Scissor-clipped body
-        GlStateManager.popMatrix(); // temporarily pop to compute screen-space scissor accurately
+        GlStateManager.popMatrix();
         GlStateManager.pushMatrix();
         GlStateManager.translate(cx, cy, 0.0F);
         GlStateManager.scale(scale, scale, 1.0F);
@@ -406,7 +425,7 @@ public class SlateClickGuiScreen extends GuiScreen {
         SlateFontRenderer small = SlateFontRenderer.small();
 
         if (mods.isEmpty()) {
-            small.drawCenteredString("Coming in Stage 3+", w.width * 0.5F, startY + 12.0F, SlateTheme.withAlpha(SlateTheme.TEXT_MUTED, alpha));
+            small.drawCenteredString("Coming in Stage 4+", w.width * 0.5F, startY + 12.0F, SlateTheme.withAlpha(SlateTheme.TEXT_MUTED, alpha));
             return;
         }
 
@@ -651,7 +670,7 @@ public class SlateClickGuiScreen extends GuiScreen {
         float barW = 248.0F;
         float barH = 24.0F;
         float barX = (this.width - barW) * 0.5F;
-        float barY = this.height - barH - 14.0F + 10.0F * (1.0F - progress);
+        float barY = this.height - barH - 30.0F + 10.0F * (1.0F - progress);
         float alpha = closing ? progress : (0.35F + 0.65F * progress);
 
         SlateRender2D.drawElevationShadow(barX, barY, barW, barH, 8.0D, progress, alpha);
@@ -827,7 +846,7 @@ public class SlateClickGuiScreen extends GuiScreen {
         float barW = 248.0F;
         float barH = 24.0F;
         float barX = (this.width - barW) * 0.5F;
-        float barY = this.height - barH - 14.0F;
+        float barY = this.height - barH - 30.0F;
 
         if (!searchQuery.trim().isEmpty()) {
             List<Module> matches = findSearchMatches(searchQuery.trim().toLowerCase());
@@ -1096,7 +1115,11 @@ public class SlateClickGuiScreen extends GuiScreen {
         y += 18.0F;
         if (SlateRender2D.isInside(lmx, lmy, x, y, bw, 16)) { c.menuDoubleTap = !c.menuDoubleTap; return; }
         y += 18.0F;
-        if (SlateRender2D.isInside(lmx, lmy, x, y, bw, 16)) { c.blurBackground = !c.blurBackground; return; }
+        if (SlateRender2D.isInside(lmx, lmy, x, y, bw, 16)) {
+            c.blurBackground = !c.blurBackground;
+            applyBlurShader(c.blurBackground);
+            return;
+        }
         y += 18.0F;
         if (SlateRender2D.isInside(lmx, lmy, x, y, bw, 16)) { c.animationSpeedMode = (c.animationSpeedMode + 1) % 3; return; }
         y += 18.0F;
