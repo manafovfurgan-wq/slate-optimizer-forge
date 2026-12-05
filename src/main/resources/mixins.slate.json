@@ -5,6 +5,8 @@
   "refmap": "mixins.slate.refmap.json",
   "compatibilityLevel": "JAVA_8",
   "client": [
-    "MixinMinecraft"
+    "MixinMinecraft",
+    "MixinEntityLivingBase",
+    "MixinEntityRenderer"
   ]
 }
