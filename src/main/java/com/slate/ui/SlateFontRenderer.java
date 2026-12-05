@@ -18,10 +18,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/**
- * Crisp 2x-supersampled minimalist sans-serif font renderer (Badlion/Vape style).
- * Replaces Minecraft's pixelated bitmap font inside Slate.gg UI.
- */
 public class SlateFontRenderer {
     private static SlateFontRenderer REGULAR;
     private static SlateFontRenderer BOLD;
@@ -29,28 +25,28 @@ public class SlateFontRenderer {
 
     private static final int ATLAS_SIZE = 512;
     private static final int FIRST_CHAR = 32;
-    private static final int CHAR_COUNT = 96; // ASCII 32..127
+    private static final int CHAR_COUNT = 96;
 
     private final int[] charX = new int[CHAR_COUNT];
     private final int[] charY = new int[CHAR_COUNT];
     private final int[] charW = new int[CHAR_COUNT];
     private final int[] charH = new int[CHAR_COUNT];
-    private int lineHeight = 16;
+    private float lineHeight = 10.0F;
     private DynamicTexture texture;
     private boolean ready = false;
 
     public static SlateFontRenderer regular() {
-        if (REGULAR == null) REGULAR = new SlateFontRenderer(pickCleanFont(Font.PLAIN, 17));
+        if (REGULAR == null) REGULAR = new SlateFontRenderer(pickCleanFont(Font.PLAIN, 11));
         return REGULAR;
     }
 
     public static SlateFontRenderer bold() {
-        if (BOLD == null) BOLD = new SlateFontRenderer(pickCleanFont(Font.BOLD, 18));
+        if (BOLD == null) BOLD = new SlateFontRenderer(pickCleanFont(Font.BOLD, 12));
         return BOLD;
     }
 
     public static SlateFontRenderer small() {
-        if (SMALL == null) SMALL = new SlateFontRenderer(pickCleanFont(Font.PLAIN, 14));
+        if (SMALL == null) SMALL = new SlateFontRenderer(pickCleanFont(Font.PLAIN, 9));
         return SMALL;
     }
 
@@ -62,7 +58,7 @@ public class SlateFontRenderer {
             ));
             for (String name : preferred) {
                 if (available.contains(name)) {
-                    return new Font(name, style, size * 2); // 2x supersampled
+                    return new Font(name, style, size * 2);
                 }
             }
         } catch (Throwable ignored) {}
@@ -83,8 +79,9 @@ public class SlateFontRenderer {
 
             FontMetrics fm = g.getFontMetrics();
             int ascent = fm.getAscent();
-            int rowH = fm.getHeight() + 4;
-            this.lineHeight = Math.max(10, fm.getHeight() / 2);
+            int cellH = fm.getHeight();
+            int rowH = cellH + 4;
+            this.lineHeight = cellH * 0.5F;
 
             int x = 4;
             int y = 4;
@@ -98,7 +95,7 @@ public class SlateFontRenderer {
                 charX[i] = x;
                 charY[i] = y;
                 charW[i] = w;
-                charH[i] = fm.getHeight();
+                charH[i] = cellH;
                 g.drawString(String.valueOf(c), x, y + ascent);
                 x += w + 6;
             }
@@ -114,8 +111,12 @@ public class SlateFontRenderer {
         }
     }
 
-    public int getHeight() {
-        return ready ? lineHeight : 9;
+    public float getHeight() {
+        return ready ? lineHeight : 9.0F;
+    }
+
+    public float centerY(float boxY, float boxH) {
+        return boxY + (boxH - getHeight()) * 0.5F;
     }
 
     public float getStringWidth(String text) {
@@ -130,11 +131,8 @@ public class SlateFontRenderer {
                 continue;
             }
             int idx = c - FIRST_CHAR;
-            if (idx >= 0 && idx < CHAR_COUNT) {
-                width += charW[idx] * 0.5F;
-            } else {
-                width += 4.0F;
-            }
+            if (idx >= 0 && idx < CHAR_COUNT) width += charW[idx] * 0.5F;
+            else width += 3.5F;
         }
         return width;
     }
@@ -157,6 +155,7 @@ public class SlateFontRenderer {
         GlStateManager.pushMatrix();
         GlStateManager.enableTexture2D();
         GlStateManager.enableBlend();
+        GlStateManager.disableCull();
         GlStateManager.tryBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, 1, 0);
         GlStateManager.bindTexture(texture.getGlTextureId());
         GlStateManager.color(r, g, b, a);
@@ -171,7 +170,7 @@ public class SlateFontRenderer {
             }
             int idx = c - FIRST_CHAR;
             if (idx < 0 || idx >= CHAR_COUNT) {
-                curX += 4.0F;
+                curX += 3.5F;
                 continue;
             }
             float gw = charW[idx] * 0.5F;
@@ -189,6 +188,7 @@ public class SlateFontRenderer {
         }
         GL11.glEnd();
 
+        GlStateManager.enableCull();
         GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
         GlStateManager.popMatrix();
     }
