@@ -1,5 +1,6 @@
 package com.slate.core;
 
+import com.slate.manager.ProfileManager;
 import net.minecraft.client.Minecraft;
 import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
@@ -59,14 +60,14 @@ public class SlateInput {
     public static void poll(Minecraft mc) {
         if (mc == null || mc.thePlayer == null) return;
 
+        SlateClient client = SlateClient.get();
+
         // Only trigger global hotkeys when no screen is open
         if (mc.currentScreen != null) {
-            // Keep menu key edge state synced so closing GUI doesn't double-fire
-            isJustPressed(SlateClient.get().menuKeyCode);
+            isJustPressed(client.menuKeyCode);
+            if (client.profileCycleKeyCode != 0) isJustPressed(client.profileCycleKeyCode);
             return;
         }
-
-        SlateClient client = SlateClient.get();
 
         // Menu open: Double-Tap P by default (configurable in UI & Theme)
         if (isJustPressed(client.menuKeyCode)) {
@@ -81,6 +82,11 @@ public class SlateInput {
                     lastMenuTapMs = now;
                 }
             }
+        }
+
+        // Profile Quick-Cycle Hotkey
+        if (client.profileCycleKeyCode != 0 && isJustPressed(client.profileCycleKeyCode)) {
+            ProfileManager.get().cycleNextProfile();
         }
 
         // Module toggle hotkeys
