@@ -4,6 +4,8 @@ import com.slate.core.Module;
 import com.slate.core.SlateClient;
 import com.slate.core.SlateInput;
 import com.slate.manager.ProfileManager;
+import com.slate.module.animations.HeadPositionFixModule;
+import com.slate.module.animations.ParallaxFixModule;
 import com.slate.module.combat.AimAssistModule;
 import com.slate.module.combat.AutoClickerModule;
 import com.slate.module.combat.InstantWTapModule;
@@ -19,6 +21,9 @@ import com.slate.module.movement.GodPlaceModule;
 import com.slate.module.movement.InvWalkModule;
 import com.slate.module.movement.NoJumpDelayModule;
 import com.slate.module.utility.TargetFilterModule;
+import com.slate.module.visuals.CustomHitColorModule;
+import com.slate.module.visuals.NoFireOverlayModule;
+import com.slate.module.visuals.TrajectoriesModule;
 import com.slate.ui.SlateClickGuiScreen;
 import com.slate.ui.SlateFontRenderer;
 import com.slate.ui.SlateRender2D;
@@ -70,6 +75,15 @@ public class SlateMod {
         client.registerModule(new ItemEspModule());
         client.registerModule(new MobEspModule());
 
+        // Visuals
+        client.registerModule(new CustomHitColorModule());
+        client.registerModule(new NoFireOverlayModule());
+        client.registerModule(new TrajectoriesModule());
+
+        // Animations
+        client.registerModule(new HeadPositionFixModule());
+        client.registerModule(new ParallaxFixModule());
+
         // Utility
         client.registerModule(new TargetFilterModule());
 
@@ -98,7 +112,7 @@ public class SlateMod {
             sentWelcome = true;
             String mixinStatus = mixinVerified ? "\u00A7aOK" : "\u00A7eFallback";
             mc.thePlayer.addChatMessage(new ChatComponentText(
-                    "\u00A78[\u00A77Slate.gg\u00A78] \u00A7fWave B1 loaded \u00A78| \u00A77Double-tap \u00A7fP \u00A78| \u00A77Mixins: " + mixinStatus
+                    "\u00A78[\u00A77Slate.gg\u00A78] \u00A7fStage 4B loaded \u00A78| \u00A77Double-tap \u00A7fP \u00A78| \u00A77Mixins: " + mixinStatus
             ));
         }
 
