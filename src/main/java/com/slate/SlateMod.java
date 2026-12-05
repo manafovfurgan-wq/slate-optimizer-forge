@@ -4,9 +4,6 @@ import com.slate.core.Module;
 import com.slate.core.SlateClient;
 import com.slate.core.SlateInput;
 import com.slate.manager.ProfileManager;
-import com.slate.ui.SlateFontRenderer;
-import com.slate.ui.SlateRender2D;
-import com.slate.ui.SlateTheme;
 import com.slate.module.combat.AimAssistModule;
 import com.slate.module.combat.AutoClickerModule;
 import com.slate.module.combat.InstantWTapModule;
@@ -21,7 +18,11 @@ import com.slate.module.esp.NametagsModule;
 import com.slate.module.movement.GodPlaceModule;
 import com.slate.module.movement.InvWalkModule;
 import com.slate.module.movement.NoJumpDelayModule;
+import com.slate.module.utility.TargetFilterModule;
 import com.slate.ui.SlateClickGuiScreen;
+import com.slate.ui.SlateFontRenderer;
+import com.slate.ui.SlateRender2D;
+import com.slate.ui.SlateTheme;
 import net.minecraft.client.Minecraft;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.util.ChatComponentText;
@@ -30,6 +31,7 @@ import net.minecraftforge.client.event.RenderGameOverlayEvent;
 import net.minecraftforge.client.event.RenderLivingEvent;
 import net.minecraftforge.client.event.RenderWorldLastEvent;
 import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.entity.player.AttackEntityEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.common.event.FMLInitializationEvent;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
@@ -68,6 +70,9 @@ public class SlateMod {
         client.registerModule(new ItemEspModule());
         client.registerModule(new MobEspModule());
 
+        // Utility
+        client.registerModule(new TargetFilterModule());
+
         ProfileManager.get().init();
 
         SlateInput.setMenuOpenAction(new Runnable() {
@@ -93,12 +98,22 @@ public class SlateMod {
             sentWelcome = true;
             String mixinStatus = mixinVerified ? "\u00A7aOK" : "\u00A7eFallback";
             mc.thePlayer.addChatMessage(new ChatComponentText(
-                    "\u00A78[\u00A77Slate.gg\u00A78] \u00A7fStage 4A loaded \u00A78| \u00A77Double-tap \u00A7fP \u00A78| \u00A77Mixins: " + mixinStatus
+                    "\u00A78[\u00A77Slate.gg\u00A78] \u00A7fWave B1 loaded \u00A78| \u00A77Double-tap \u00A7fP \u00A78| \u00A77Mixins: " + mixinStatus
             ));
         }
 
         SlateInput.poll(mc);
         SlateClient.get().onClientTick(mc);
+    }
+
+    @SubscribeEvent
+    public void onAttackEntity(AttackEntityEvent event) {
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc == null || mc.thePlayer == null || event.entityPlayer != mc.thePlayer) return;
+        Module wtap = SlateClient.get().getModuleById("instant_wtap");
+        if (wtap instanceof InstantWTapModule) {
+            ((InstantWTapModule) wtap).onPlayerAttack(mc, event.target);
+        }
     }
 
     @SubscribeEvent
