@@ -19,6 +19,7 @@ public class SlateRender2D {
         if (w <= 0.0D || h <= 0.0D || ((argb >>> 24) & 0xFF) <= 1) return;
         GlStateManager.disableTexture2D();
         GlStateManager.enableBlend();
+        GlStateManager.disableCull();
         GlStateManager.tryBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, 1, 0);
         setColor(argb);
         GL11.glBegin(GL11.GL_QUADS);
@@ -27,6 +28,7 @@ public class SlateRender2D {
         GL11.glVertex2d(x + w, y + h);
         GL11.glVertex2d(x + w, y);
         GL11.glEnd();
+        GlStateManager.enableCull();
         GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
         GlStateManager.enableTexture2D();
     }
@@ -41,16 +43,17 @@ public class SlateRender2D {
 
         GlStateManager.disableTexture2D();
         GlStateManager.enableBlend();
+        GlStateManager.disableCull();
         GlStateManager.tryBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, 1, 0);
         setColor(argb);
 
         GL11.glBegin(GL11.GL_TRIANGLE_FAN);
         GL11.glVertex2d(x + w * 0.5D, y + h * 0.5D);
         emitRoundedPerimeter(x, y, w, h, r, 10);
-        // Close fan back to first arc point
         GL11.glVertex2d(x + w - r, y);
         GL11.glEnd();
 
+        GlStateManager.enableCull();
         GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
         GlStateManager.enableTexture2D();
     }
@@ -61,6 +64,7 @@ public class SlateRender2D {
 
         GlStateManager.disableTexture2D();
         GlStateManager.enableBlend();
+        GlStateManager.disableCull();
         GlStateManager.tryBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, 1, 0);
         GL11.glEnable(GL11.GL_LINE_SMOOTH);
         GL11.glLineWidth(lineWidth);
@@ -72,34 +76,40 @@ public class SlateRender2D {
 
         GL11.glDisable(GL11.GL_LINE_SMOOTH);
         GL11.glLineWidth(1.0F);
+        GlStateManager.enableCull();
         GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
         GlStateManager.enableTexture2D();
     }
 
     /**
-     * Multi-layer elevation drop shadow (DOC-03: Spread 4px -> 16px, Alpha 0.00 -> 0.35).
+     * Frosted graphite glass card: soft elevation shadow + translucent matte charcoal fill + subtle top glass sheen.
      */
+    public static void drawFrostedWindowPanel(double x, double y, double w, double h, double radius, float progress, float alpha) {
+        drawElevationShadow(x, y, w, h, radius, progress, alpha);
+        // Translucent frosted graphite body
+        drawRoundedRect(x, y, w, h, radius, SlateTheme.withAlpha(SlateTheme.BG_WINDOW, 0.84F * alpha));
+        // Subtle frosted glass sheen on top edge
+        drawRoundedRect(x + 1, y + 1, w - 2, Math.min(24.0D, h - 2), Math.max(2.0D, radius - 1.0D),
+                SlateTheme.withAlpha(0xFFFFFF, 0.045F * alpha));
+    }
+
     public static void drawElevationShadow(double x, double y, double w, double h, double radius, float progress, float alphaScale) {
         if (progress <= 0.02F || alphaScale <= 0.02F) return;
         double spread = 4.0D + 10.0D * progress;
-        float maxAlpha = 0.32F * progress * alphaScale;
+        float maxAlpha = 0.34F * progress * alphaScale;
         int layers = 4;
         for (int i = layers; i >= 1; i--) {
             double pad = (spread * i) / layers;
             float layerAlpha = (maxAlpha / (layers * 0.85F)) * (1.0F - (i - 1) / (float) (layers + 1));
-            drawRoundedRect(x - pad, y - pad * 0.5D, w + pad * 2.0D, h + pad * 1.8D, radius + pad * 0.4D,
-                    SlateTheme.withAlpha(0x06070A, layerAlpha));
+            drawRoundedRect(x - pad, y - pad * 0.45D, w + pad * 2.0D, h + pad * 1.75D, radius + pad * 0.35D,
+                    SlateTheme.withAlpha(0x050608, layerAlpha));
         }
     }
 
     private static void emitRoundedPerimeter(double x, double y, double w, double h, double r, int segments) {
-        // Top-right corner
         emitArc(x + w - r, y + r, r, -Math.PI * 0.5D, 0.0D, segments);
-        // Bottom-right corner
         emitArc(x + w - r, y + h - r, r, 0.0D, Math.PI * 0.5D, segments);
-        // Bottom-left corner
         emitArc(x + r, y + h - r, r, Math.PI * 0.5D, Math.PI, segments);
-        // Top-left corner
         emitArc(x + r, y + r, r, Math.PI, Math.PI * 1.5D, segments);
     }
 
