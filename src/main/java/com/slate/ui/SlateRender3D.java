@@ -6,11 +6,14 @@ import net.minecraft.client.renderer.GLAllocation;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.entity.Entity;
 import net.minecraft.util.AxisAlignedBB;
+import net.minecraft.util.MovingObjectPosition;
+import net.minecraft.util.Vec3;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.util.glu.GLU;
 
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
+import java.util.List;
 
 public class SlateRender3D {
     private static final FloatBuffer MODELVIEW = GLAllocation.createDirectFloatBuffer(16);
@@ -46,8 +49,57 @@ public class SlateRender3D {
     }
 
     /**
-     * Projects a camera-relative 3D point onto 2D scaled GUI coordinates [x, y, z]. Returns null if behind camera.
+     * Checks whether a target entity is visible given independent Through Blocks and Through Entities rules.
      */
+    public static boolean canSeeEntity(Minecraft mc, Entity target, boolean throughBlocks, boolean throughEntities) {
+        if (throughBlocks && throughEntities) return true;
+        if (mc == null || mc.thePlayer == null || mc.theWorld == null || target == null) return true;
+
+        Vec3 eye = new Vec3(mc.thePlayer.posX, mc.thePlayer.posY + mc.thePlayer.getEyeHeight(), mc.thePlayer.posZ);
+        AxisAlignedBB tbb = target.getEntityBoundingBox();
+        Vec3 center = new Vec3(
+                (tbb.minX + tbb.maxX) * 0.5D,
+                tbb.minY + (tbb.maxY - tbb.minY) * 0.55D,
+                (tbb.minZ + tbb.maxZ) * 0.5D
+        );
+
+        if (!throughBlocks) {
+            MovingObjectPosition blockHit = mc.theWorld.rayTraceBlocks(eye, center, false, true, false);
+            if (blockHit != null && blockHit.typeOfHit == MovingObjectPosition.MovingObjectType.BLOCK) {
+                return false;
+            }
+        }
+
+        if (!throughEntities) {
+            double targetDistSq = eye.squareDistanceTo(center);
+            AxisAlignedBB searchBox = mc.thePlayer.getEntityBoundingBox()
+                    .addCoord(center.xCoord - eye.xCoord, center.yCoord - eye.yCoord, center.zCoord - eye.zCoord)
+                    .expand(0.5D, 0.5D, 0.5D);
+            List<Entity> others = mc.theWorld.getEntitiesWithinAABBExcludingEntity(mc.thePlayer, searchBox);
+            for (int i = 0; i < others.size(); i++) {
+                Entity other = others.get(i);
+                if (other == target || other.isDead || !other.canBeCollidedWith()) continue;
+                AxisAlignedBB obb = other.getEntityBoundingBox();
+                if (obb == null) continue;
+                MovingObjectPosition hit = obb.calculateIntercept(eye, center);
+                if (hit != null && eye.squareDistanceTo(hit.hitVec) < targetDistSq - 0.05D) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Smooth distance opacity fade: 1.0 up to nearDist, linearly fades to 0.0 at farDist.
+     */
+    public static float computeFadeAlpha(double dist, boolean fadeEnabled, double nearDist, double farDist) {
+        if (!fadeEnabled) return 1.0F;
+        if (dist <= nearDist) return 1.0F;
+        if (dist >= farDist) return 0.0F;
+        return (float) (1.0D - (dist - nearDist) / Math.max(0.1D, farDist - nearDist));
+    }
+
     public static float[] project2D(Minecraft mc, double relX, double relY, double relZ) {
         SCREEN_COORDS.clear();
         boolean ok = GLU.gluProject((float) relX, (float) relY, (float) relZ, MODELVIEW, PROJECTION, VIEWPORT, SCREEN_COORDS);
@@ -61,9 +113,6 @@ public class SlateRender3D {
         return new float[]{sx, sy, z};
     }
 
-    /**
-     * Projects an AxisAlignedBB (camera-relative) into 2D screen bounds [minX, minY, maxX, maxY].
-     */
     public static float[] projectBox2D(Minecraft mc, AxisAlignedBB bb) {
         double[] xs = new double[]{bb.minX, bb.maxX};
         double[] ys = new double[]{bb.minY, bb.maxY};
@@ -119,17 +168,14 @@ public class SlateRender3D {
     public static void drawBoxOutline(AxisAlignedBB bb, int argb) {
         SlateRender2D.setColor(argb);
         GL11.glBegin(GL11.GL_LINES);
-        // Bottom
         GL11.glVertex3d(bb.minX, bb.minY, bb.minZ); GL11.glVertex3d(bb.maxX, bb.minY, bb.minZ);
         GL11.glVertex3d(bb.maxX, bb.minY, bb.minZ); GL11.glVertex3d(bb.maxX, bb.minY, bb.maxZ);
         GL11.glVertex3d(bb.maxX, bb.minY, bb.maxZ); GL11.glVertex3d(bb.minX, bb.minY, bb.maxZ);
         GL11.glVertex3d(bb.minX, bb.minY, bb.maxZ); GL11.glVertex3d(bb.minX, bb.minY, bb.minZ);
-        // Top
         GL11.glVertex3d(bb.minX, bb.maxY, bb.minZ); GL11.glVertex3d(bb.maxX, bb.maxY, bb.minZ);
         GL11.glVertex3d(bb.maxX, bb.maxY, bb.minZ); GL11.glVertex3d(bb.maxX, bb.maxY, bb.maxZ);
         GL11.glVertex3d(bb.maxX, bb.maxY, bb.maxZ); GL11.glVertex3d(bb.minX, bb.maxY, bb.maxZ);
         GL11.glVertex3d(bb.minX, bb.maxY, bb.maxZ); GL11.glVertex3d(bb.minX, bb.maxY, bb.minZ);
-        // Verticals
         GL11.glVertex3d(bb.minX, bb.minY, bb.minZ); GL11.glVertex3d(bb.minX, bb.maxY, bb.minZ);
         GL11.glVertex3d(bb.maxX, bb.minY, bb.minZ); GL11.glVertex3d(bb.maxX, bb.maxY, bb.minZ);
         GL11.glVertex3d(bb.maxX, bb.minY, bb.maxZ); GL11.glVertex3d(bb.maxX, bb.maxY, bb.maxZ);
@@ -140,12 +186,10 @@ public class SlateRender3D {
     public static void drawBoxFilled(AxisAlignedBB bb, int argb) {
         SlateRender2D.setColor(argb);
         GL11.glBegin(GL11.GL_QUADS);
-        // Bottom & Top
         GL11.glVertex3d(bb.minX, bb.minY, bb.minZ); GL11.glVertex3d(bb.maxX, bb.minY, bb.minZ);
         GL11.glVertex3d(bb.maxX, bb.minY, bb.maxZ); GL11.glVertex3d(bb.minX, bb.minY, bb.maxZ);
         GL11.glVertex3d(bb.minX, bb.maxY, bb.minZ); GL11.glVertex3d(bb.minX, bb.maxY, bb.maxZ);
         GL11.glVertex3d(bb.maxX, bb.maxY, bb.maxZ); GL11.glVertex3d(bb.maxX, bb.maxY, bb.minZ);
-        // Sides
         GL11.glVertex3d(bb.minX, bb.minY, bb.minZ); GL11.glVertex3d(bb.minX, bb.maxY, bb.minZ);
         GL11.glVertex3d(bb.maxX, bb.maxY, bb.minZ); GL11.glVertex3d(bb.maxX, bb.minY, bb.minZ);
         GL11.glVertex3d(bb.maxX, bb.minY, bb.minZ); GL11.glVertex3d(bb.maxX, bb.maxY, bb.minZ);
