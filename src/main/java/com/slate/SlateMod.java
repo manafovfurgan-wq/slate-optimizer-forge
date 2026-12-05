@@ -4,6 +4,9 @@ import com.slate.core.Module;
 import com.slate.core.SlateClient;
 import com.slate.core.SlateInput;
 import com.slate.manager.ProfileManager;
+import com.slate.ui.SlateFontRenderer;
+import com.slate.ui.SlateRender2D;
+import com.slate.ui.SlateTheme;
 import com.slate.module.combat.AimAssistModule;
 import com.slate.module.combat.AutoClickerModule;
 import com.slate.module.combat.InstantWTapModule;
@@ -109,6 +112,16 @@ public class SlateMod {
                 event.resolution.getScaledHeight(),
                 event.partialTicks
         );
+        String toast = SlateClient.get().getActiveHudToast();
+        if (!toast.isEmpty()) {
+            int sw = event.resolution.getScaledWidth();
+            SlateFontRenderer font = SlateFontRenderer.small();
+            float tw = font.getStringWidth(toast) + 18.0F;
+            float tx = (sw - tw) * 0.5F;
+            SlateRender2D.drawRoundedRect(tx, 14.0D, tw, 16.0D, 5.0D, SlateTheme.withAlpha(SlateTheme.BG_WINDOW, 0.92F));
+            SlateRender2D.drawRoundedOutline(tx, 14.0D, tw, 16.0D, 5.0D, 1.0F, SlateTheme.withAlpha(SlateTheme.activeAccentRgb(0.0F), 0.70F));
+            font.drawCenteredString(toast, sw * 0.5F, font.centerY(14.0F, 16.0F), SlateTheme.withAlpha(SlateTheme.TEXT_PRIMARY, 0.96F));
+        }
     }
 
     @SubscribeEvent
