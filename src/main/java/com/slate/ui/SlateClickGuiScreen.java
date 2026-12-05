@@ -1633,7 +1633,7 @@ public class SlateClickGuiScreen extends GuiScreen {
                 try {
                     cd = Long.parseLong(macroCooldownInput.trim());
                 } catch (Throwable ignored) {}
-                MacroManager.get().addMacro(lbl, msg, cd, 0);
+                MacroManager.get().addMacro(lbl, msg, cd, 0L);
                 macroLabelInput = "";
                 macroMsgInput = "";
                 macroInputField = 0;
@@ -1658,7 +1658,7 @@ public class SlateClickGuiScreen extends GuiScreen {
                         listeningMacroIndex = i;
                     }
                 } else {
-                    MacroManager.get().triggerMacro(me, this.mc);
+                    MacroManager.get().executeMacro(me, this.mc);
                 }
                 return;
             }
@@ -1845,7 +1845,7 @@ public class SlateClickGuiScreen extends GuiScreen {
                 try {
                     cd = Long.parseLong(macroCooldownInput.trim());
                 } catch (Throwable ignored) {}
-                MacroManager.get().addMacro(lbl, macroMsgInput.trim(), cd, 0);
+                MacroManager.get().addMacro(lbl, macroMsgInput.trim(), cd, 0L);
                 macroLabelInput = "";
                 macroMsgInput = "";
                 macroInputField = 0;
