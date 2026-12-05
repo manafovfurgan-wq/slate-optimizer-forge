@@ -2,6 +2,8 @@ package com.slate.ui;
 
 import com.slate.core.SlateClient;
 
+import java.awt.Color;
+
 public class SlateTheme {
     // Monochrome Graphite Palette (no harsh pure black or blinding pure white)
     public static final int BG_WINDOW        = 0x16171A;
@@ -17,16 +19,38 @@ public class SlateTheme {
     public static final int TEXT_SECONDARY   = 0xA0A6B1;
     public static final int TEXT_MUTED       = 0x6F7580;
 
-    // Selective Functional Accents (only where meaningful)
-    public static final int ACTIVE_GREEN     = 0x5ED695; // Subtle light green for ON state
-    public static final int ACTIVE_GREEN_BG  = 0x203329; // Subtle dark-green row tint
-    public static final int CLOSE_RED_HOVER  = 0xD95353; // Muted red for X close hover
-    public static final int BORDER_RGB       = 0xFFFFFF; // Used with low alpha (0.18 resting, 0.42 glint)
+    // Fallback & Functional Accents
+    public static final int ACTIVE_GREEN     = 0x5ED695;
+    public static final int ACTIVE_GREEN_BG  = 0x203329;
+    public static final int FAVORITE_GOLD    = 0xF5B942;
+    public static final int LEGIT_CYAN       = 0x4FD1C5;
+    public static final int CLOSE_RED_HOVER  = 0xD95353;
+    public static final int BORDER_RGB       = 0xFFFFFF;
 
-    // Geometry (balanced sleek corners: ~9px scaled = ~18px at 2x GUI scale)
+    // Geometry
     public static final double CORNER_RADIUS = 9.0D;
     public static final double SMALL_RADIUS  = 5.0D;
     public static final float BORDER_WIDTH   = 1.25F;
+
+    /**
+     * Smooth Chroma Rainbow RGB accent for active modules, toggles, and sliders.
+     * Falls back to subtle light green when Chroma Accent is disabled in UI & Theme.
+     */
+    public static int activeAccentRgb(float phaseOffset) {
+        SlateClient c = SlateClient.get();
+        if (!c.chromaActiveAccent) return ACTIVE_GREEN;
+        double periodMs = Math.max(1200.0D, 4200.0D / Math.max(0.25F, c.chromaSpeed));
+        float hue = (float) (((System.currentTimeMillis() % (long) periodMs) / periodMs + phaseOffset) % 1.0D);
+        if (hue < 0.0F) hue += 1.0F;
+        return Color.HSBtoRGB(hue, 0.72F, 0.96F) & 0xFFFFFF;
+    }
+
+    /**
+     * Subtle tinted dark row wash matching the current Chroma (or green) accent.
+     */
+    public static int activeRowTintRgb(float phaseOffset) {
+        return lerpRgb(BG_SURFACE, activeAccentRgb(phaseOffset), 0.22F);
+    }
 
     public static int withAlpha(int rgb, float alpha01) {
         int a = Math.max(0, Math.min(255, Math.round(alpha01 * 255.0F)));
@@ -41,9 +65,6 @@ public class SlateTheme {
         return withAlpha(BG_HEADER, Math.min(1.0F, (SlateClient.get().uiOpacity + 0.03F)) * animAlpha);
     }
 
-    /**
-     * Border glint from DOC-03: peaks at 0.42 alpha around progress 0.2, settles to 0.18.
-     */
     public static int borderGlint(float progress, float animAlpha) {
         float peak = (float) Math.exp(-Math.pow((progress - 0.22F) / 0.18F, 2.0D));
         float baseAlpha = 0.14F + 0.24F * peak;
