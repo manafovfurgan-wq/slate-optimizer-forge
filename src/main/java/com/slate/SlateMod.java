@@ -3,6 +3,8 @@ package com.slate;
 import com.slate.core.SlateClient;
 import com.slate.core.SlateInput;
 import com.slate.manager.ProfileManager;
+import com.slate.module.movement.ToggleSprintModule;
+import com.slate.ui.SlateClickGuiScreen;
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.ChatComponentText;
 import net.minecraftforge.client.event.ClientChatReceivedEvent;
@@ -25,17 +27,17 @@ public class SlateMod {
 
     @Mod.EventHandler
     public void init(FMLInitializationEvent event) {
+        // Register initial Movement module for Stage 2 live UI inspection
+        SlateClient.get().registerModule(new ToggleSprintModule());
+
         ProfileManager.get().init();
 
-        // Placeholder action until Stage 2 ClickGUI is attached
         SlateInput.setMenuOpenAction(new Runnable() {
             @Override
             public void run() {
                 Minecraft mc = Minecraft.getMinecraft();
-                if (mc != null && mc.thePlayer != null) {
-                    mc.thePlayer.addChatMessage(new ChatComponentText(
-                            "\u00A78[\u00A77Slate.gg\u00A78] \u00A7fDouble-tap P detected! (Stage 2 GUI mounts here)"
-                    ));
+                if (mc != null && mc.currentScreen == null) {
+                    mc.displayGuiScreen(new SlateClickGuiScreen());
                 }
             }
         });
@@ -53,7 +55,7 @@ public class SlateMod {
             sentWelcome = true;
             String mixinStatus = mixinVerified ? "\u00A7aOK" : "\u00A7eFallback";
             mc.thePlayer.addChatMessage(new ChatComponentText(
-                    "\u00A78[\u00A77Slate.gg\u00A78] \u00A7fStage 1 Core loaded \u00A78| \u00A77Mixins: " + mixinStatus
+                    "\u00A78[\u00A77Slate.gg\u00A78] \u00A7fStage 2 UI loaded \u00A78| \u00A77Double-tap \u00A7fP \u00A77to open \u00A78| \u00A77Mixins: " + mixinStatus
             ));
         }
 
