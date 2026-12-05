@@ -6,33 +6,62 @@ import com.slate.core.Setting;
 import com.slate.core.SlateCombatUtil;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.settings.KeyBinding;
+import net.minecraft.entity.player.EntityPlayer;
+import net.minecraft.util.MathHelper;
 import org.lwjgl.input.Keyboard;
-import org.lwjgl.input.Mouse;
 
 import java.util.Random;
 
 public class JumpResetModule extends Module {
-    public final Setting.ModeSetting triggerMode = register(new Setting.ModeSetting("trigger", "Trigger Mode", "HurtTime Exact (hurtTime == 10) or Damage Tick.", 0, "HurtTime Exact", "Damage Tick"));
-    public final Setting.NumberSetting chance = register(new Setting.NumberSetting("chance", "Jump Chance", "Probability of jump-resetting on each hit.", 10.0D, 100.0D, 85.0D, 5.0D, "%"));
-    public final Setting.NumberSetting delayMin = register(new Setting.NumberSetting("delay_min", "Delay Min", "Minimum humanized latency in ms.", 0.0D, 120.0D, 0.0D, 5.0D, "ms"));
-    public final Setting.NumberSetting delayMax = register(new Setting.NumberSetting("delay_max", "Delay Max", "Maximum humanized latency in ms.", 0.0D, 120.0D, 25.0D, 5.0D, "ms"));
-    public final Setting.ModeSetting targetMode = register(new Setting.ModeSetting("target", "Trigger Target", "Players Only or Any Combat Damage.", 0, "Players Only", "Any Damage"));
-    public final Setting.NumberSetting checkRange = register(new Setting.NumberSetting("range", "Enemy Check Range", "Max distance to check for an attacker.", 3.0D, 10.0D, 6.0D, 0.5D, "m"));
-    public final Setting.BoolSetting requireW = register(new Setting.BoolSetting("req_w", "Require Forward (W)", "Only jump-resets while holding forward.", true));
-    public final Setting.BoolSetting requireSprint = register(new Setting.BoolSetting("req_sprint", "Require Sprinting", "Optional sprint requirement.", false));
-    public final Setting.BoolSetting requireLmb = register(new Setting.BoolSetting("req_lmb", "Require Holding LMB", "Optional active-combat requirement.", false));
-    public final Setting.BoolSetting waterLadderCheck = register(new Setting.BoolSetting("water_check", "Water / Ladder Check", "Never jumps while swimming or climbing.", true));
-    public final Setting.BoolSetting sneakCheck = register(new Setting.BoolSetting("sneak_check", "Sneak Check", "Never jumps while sneaking on a bridge edge.", true));
+    public final Setting.NumberSetting chance = register(new Setting.NumberSetting(
+            "chance", "Chance",
+            "Percentage chance to attempt a jump-reset when taking knockback.",
+            10.0D, 100.0D, 85.0D, 5.0D, "%"
+    ).hint("70-85% reduces KB strongly while staying natural.", "WTap, AimAssist"));
+
+    public final Setting.RangeSetting accuracy = register(new Setting.RangeSetting(
+            "accuracy", "Accuracy",
+            "Timing accuracy window. Lower values occasionally mistime jumps slightly like a real player.",
+            10.0D, 100.0D, 55.0D, 85.0D, 5.0D, "%"
+    ).hint("45 <-> 75 is ideal for Minemen/Hypixel longevity.", "AutoClicker"));
+
+    public final Setting.BoolSetting onlyTargeting = register(new Setting.BoolSetting(
+            "only_target", "Only When Targeting",
+            "Only activates when the opponent hitting you is near your crosshair.",
+            true
+    ));
+
+    public final Setting.BoolSetting waterCheck = register(new Setting.BoolSetting(
+            "water_check", "Water Check",
+            "Disables jump-resets while in water, lava, or ladders.",
+            true
+    ));
+
+    public final Setting.BoolSetting sneakCheck = register(new Setting.BoolSetting(
+            "sneak_check", "Sneak Check",
+            "Never jumps while sneaking on a bridge edge.",
+            true
+    ));
 
     private final Random rng = new Random();
-    private int prevHurtTime = 0;
     private long scheduledJumpMs = 0L;
     private boolean forcedJumpDown = false;
 
     public JumpResetModule() {
         super("jump_reset", "Jump Reset", Category.COMBAT,
-                "Times a natural jump right on incoming hits (native player.hurtTime == 10) to reduce knockback.\n\n" +
-                "Includes chance control, humanized ms delay, W/Sprint/LMB filters, and Water/Ladder/Sneak safety guards.");
+                "Reduces incoming knockback by timing a natural jump right as you get hit (player.hurtTime == 10).\n\n" +
+                "- Accuracy: Controls how often the jump is frame-perfect versus slightly delayed for human-like consistency.");
+    }
+
+    @Override public boolean hasLegitPreset() { return true; }
+
+    @Override
+    protected void applyLegitPreset() {
+        chance.set(75.0D);
+        accuracy.setRange(45.0D, 75.0D);
+        onlyTargeting.set(true);
+        waterCheck.set(true);
+        sneakCheck.set(true);
     }
 
     @Override
@@ -53,32 +82,36 @@ public class JumpResetModule extends Module {
             return;
         }
 
-        int ht = mc.thePlayer.hurtTime;
-        boolean damaged = (triggerMode.getIndex() == 0) ? (ht == 10) : (ht > prevHurtTime && ht >= 9);
-        prevHurtTime = ht;
+        if (mc.thePlayer.hurtTime != 10 || !canJumpSafely(mc)) return;
 
-        if (!damaged || !canJumpSafely(mc)) return;
-        if (requireW.get() && !mc.gameSettings.keyBindForward.isKeyDown()) return;
-        if (requireSprint.get() && !mc.thePlayer.isSprinting()) return;
-        if (requireLmb.get() && !Mouse.isButtonDown(0)) return;
-        if (targetMode.getIndex() == 0 && SlateCombatUtil.findClosestEnemy(mc, checkRange.get(), true, false) == null) return;
+        EntityPlayer attacker = SlateCombatUtil.findClosestEnemy(mc, 6.0D, true, false);
+        if (attacker == null) return;
 
-        if (rng.nextInt(100) < chance.getInt()) {
-            int lo = Math.min(delayMin.getInt(), delayMax.getInt());
-            int hi = Math.max(delayMin.getInt(), delayMax.getInt());
-            int wait = lo + (hi > lo ? rng.nextInt(hi - lo + 1) : 0);
-            if (wait <= 10) {
-                KeyBinding.setKeyBindState(mc.gameSettings.keyBindJump.getKeyCode(), true);
-                forcedJumpDown = true;
-            } else {
-                scheduledJumpMs = now + wait;
+        if (onlyTargeting.get()) {
+            double dx = attacker.posX - mc.thePlayer.posX;
+            double dz = attacker.posZ - mc.thePlayer.posZ;
+            float yawTo = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0D);
+            if (Math.abs(MathHelper.wrapAngleTo180_float(yawTo - mc.thePlayer.rotationYaw)) > 50.0F) {
+                return;
             }
+        }
+
+        if (rng.nextInt(100) >= chance.getInt()) return;
+
+        double accRoll = accuracy.randomBetween(rng);
+        boolean perfect = rng.nextDouble() * 100.0D < accRoll;
+        if (perfect) {
+            KeyBinding.setKeyBindState(mc.gameSettings.keyBindJump.getKeyCode(), true);
+            forcedJumpDown = true;
+        } else {
+            // Purposely mistime by 1-2 ticks for natural human variance
+            scheduledJumpMs = now + 50L + rng.nextInt(65);
         }
     }
 
     private boolean canJumpSafely(Minecraft mc) {
         if (!mc.thePlayer.onGround) return false;
-        if (waterLadderCheck.get() && (mc.thePlayer.isInWater() || mc.thePlayer.isInLava() || mc.thePlayer.isOnLadder())) return false;
+        if (waterCheck.get() && (mc.thePlayer.isInWater() || mc.thePlayer.isInLava() || mc.thePlayer.isOnLadder())) return false;
         if (sneakCheck.get() && mc.thePlayer.isSneaking()) return false;
         return true;
     }
