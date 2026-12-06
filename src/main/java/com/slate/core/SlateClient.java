@@ -20,14 +20,14 @@ public class SlateClient {
     public int profileCycleKeyCode = 0; // Unbound by default; set in Profiles or UI & Theme
     public boolean blurBackground = true;
     public float blurRadius = 20.0F;
-    public float uiOpacity = 0.94F;
+    public float uiOpacity = 1.0F;
     public int animationSpeedMode = 1; // 0 = Snappy, 1 = Smooth, 2 = Instant
     public boolean rememberWindowPositions = true;
 
     // Chroma RGB & Visual Polish Settings
-    public boolean chromaActiveAccent = true;
+    public boolean chromaActiveAccent = false;
     public float chromaSpeed = 1.0F;
-    public boolean cursorGlow = true;
+    public boolean cursorGlow = false;
     public boolean showTooltips = true;
 
     // Lightweight In-Game HUD Toast (e.g., for Profile Cycle Hotkey)
