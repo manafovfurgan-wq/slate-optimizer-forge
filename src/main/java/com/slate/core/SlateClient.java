@@ -3,6 +3,7 @@ package com.slate.core;
 import net.minecraft.client.Minecraft;
 import org.lwjgl.input.Keyboard;
 
+import java.awt.Color;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -17,13 +18,19 @@ public class SlateClient {
     // Global UI & Theme Settings
     public int menuKeyCode = Keyboard.KEY_P;
     public boolean menuDoubleTap = true;
-    public int profileCycleKeyCode = 0; // Unbound by default; set in Profiles or UI & Theme
+    public int profileCycleKeyCode = 0;
     public boolean blurBackground = true;
     public float blurRadius = 20.0F;
     public float uiOpacity = 1.0F;
-    public float guiScale = 0.0F; // 0.0F = Auto (targets 2x effective scale), else manual multiplier
+    public float guiScale = 0.0F; // 0.0F = Auto (targets 2x effective scale)
     public int animationSpeedMode = 1; // 0 = Snappy, 1 = Smooth, 2 = Instant
     public boolean rememberWindowPositions = true;
+
+    // Custom Theme Accent (default: Slate Emerald #1F9D6B)
+    public float themeHue = 0.434F;
+    public float themeSaturation = 0.80F;
+    public float themeBrightness = 0.62F;
+    public boolean themeMonochrome = false;
 
     // Chroma RGB & Visual Polish Settings
     public boolean chromaActiveAccent = false;
@@ -31,7 +38,7 @@ public class SlateClient {
     public boolean cursorGlow = false;
     public boolean showTooltips = true;
 
-    // Lightweight In-Game HUD Toast (e.g., for Profile Cycle Hotkey)
+    // Lightweight In-Game HUD Toast
     private String hudToastText = "";
     private long hudToastUntilMs = 0L;
 
@@ -39,6 +46,20 @@ public class SlateClient {
 
     public static SlateClient get() {
         return INSTANCE;
+    }
+
+    public int resolveThemeAccentRgb() {
+        if (chromaActiveAccent) {
+            double periodMs = Math.max(1200.0D, 4200.0D / Math.max(0.25F, chromaSpeed));
+            float h = (float) ((System.currentTimeMillis() % (long) periodMs) / periodMs);
+            return Color.HSBtoRGB(h, 0.78F, 0.94F) & 0xFFFFFF;
+        }
+        if (themeMonochrome) {
+            return 0xF0F2F5;
+        }
+        float sat = Math.max(0.0F, Math.min(1.0F, themeSaturation));
+        float bri = Math.max(0.35F, Math.min(1.0F, themeBrightness));
+        return Color.HSBtoRGB(themeHue, sat, bri) & 0xFFFFFF;
     }
 
     public void registerModule(Module module) {
