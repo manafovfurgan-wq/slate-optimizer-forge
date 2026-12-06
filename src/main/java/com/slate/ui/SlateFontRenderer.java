@@ -12,12 +12,18 @@ import java.awt.Graphics2D;
 import java.awt.GraphicsEnvironment;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
+/**
+ * Crisp 2x supersampled font atlas renderer for Slate UI v2.
+ * Loads bundled Inter TTF fonts from /assets/slate/fonts/ when present, with clean system fallbacks,
+ * and snaps glyph draw positions to the 0.5-unit grid for sharpness at GUI scale 2.
+ */
 public class SlateFontRenderer {
     private static SlateFontRenderer REGULAR;
     private static SlateFontRenderer BOLD;
@@ -31,38 +37,60 @@ public class SlateFontRenderer {
     private final int[] charY = new int[CHAR_COUNT];
     private final int[] charW = new int[CHAR_COUNT];
     private final int[] charH = new int[CHAR_COUNT];
-    private float lineHeight = 10.0F;
+    private float lineHeight = 9.0F;
     private DynamicTexture texture;
     private boolean ready = false;
 
     public static SlateFontRenderer regular() {
-        if (REGULAR == null) REGULAR = new SlateFontRenderer(pickCleanFont(Font.PLAIN, 11));
+        if (REGULAR == null) REGULAR = new SlateFontRenderer(resolveFont("Inter-Regular.ttf", Font.PLAIN, 10.5F));
         return REGULAR;
     }
 
     public static SlateFontRenderer bold() {
-        if (BOLD == null) BOLD = new SlateFontRenderer(pickCleanFont(Font.BOLD, 12));
+        if (BOLD == null) BOLD = new SlateFontRenderer(resolveFont("Inter-Medium.ttf", Font.BOLD, 11.0F));
         return BOLD;
     }
 
     public static SlateFontRenderer small() {
-        if (SMALL == null) SMALL = new SlateFontRenderer(pickCleanFont(Font.PLAIN, 9));
+        if (SMALL == null) SMALL = new SlateFontRenderer(resolveFont("Inter-Regular.ttf", Font.PLAIN, 8.8F));
         return SMALL;
     }
 
-    private static Font pickCleanFont(int style, int size) {
-        String[] preferred = new String[]{"Segoe UI", "Inter", "SF Pro Text", "Roboto", "Arial", "SansSerif"};
+    private static Font resolveFont(String bundledFile, int fallbackStyle, float guiPt) {
+        float px2x = guiPt * 2.0F;
+        Font bundled = loadBundled(bundledFile, Font.PLAIN, px2x);
+        if (bundled != null) return bundled;
+        return pickCleanSystemFont(fallbackStyle, Math.round(px2x));
+    }
+
+    private static Font loadBundled(String file, int style, float sizePx) {
+        InputStream in = null;
+        try {
+            in = SlateFontRenderer.class.getResourceAsStream("/assets/slate/fonts/" + file);
+            if (in == null) return null;
+            return Font.createFont(Font.TRUETYPE_FONT, in).deriveFont(style, sizePx);
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            if (in != null) {
+                try { in.close(); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    private static Font pickCleanSystemFont(int style, int sizePx) {
+        String[] preferred = new String[]{"Inter", "Segoe UI", "SF Pro Text", "Roboto", "Arial", "SansSerif"};
         try {
             Set<String> available = new HashSet<String>(Arrays.asList(
                     GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames()
             ));
             for (String name : preferred) {
                 if (available.contains(name)) {
-                    return new Font(name, style, size * 2);
+                    return new Font(name, style, sizePx);
                 }
             }
         } catch (Throwable ignored) {}
-        return new Font("SansSerif", style, size * 2);
+        return new Font("SansSerif", style, sizePx);
     }
 
     private SlateFontRenderer(Font font) {
@@ -116,7 +144,7 @@ public class SlateFontRenderer {
     }
 
     public float centerY(float boxY, float boxH) {
-        return boxY + (boxH - getHeight()) * 0.5F;
+        return Math.round((boxY + (boxH - getHeight()) * 0.5F) * 2.0F) * 0.5F;
     }
 
     public float getStringWidth(String text) {
@@ -142,8 +170,11 @@ public class SlateFontRenderer {
         int alpha = (argb >>> 24) & 0xFF;
         if (alpha <= 3) return;
 
+        float sx = Math.round(x * 2.0F) * 0.5F;
+        float sy = Math.round(y * 2.0F) * 0.5F;
+
         if (!ready) {
-            Minecraft.getMinecraft().fontRendererObj.drawString(text, (int) x, (int) y, argb);
+            Minecraft.getMinecraft().fontRendererObj.drawString(text, (int) sx, (int) sy, argb);
             return;
         }
 
@@ -160,7 +191,7 @@ public class SlateFontRenderer {
         GlStateManager.bindTexture(texture.getGlTextureId());
         GlStateManager.color(r, g, b, a);
 
-        float curX = x;
+        float curX = sx;
         GL11.glBegin(GL11.GL_QUADS);
         for (int i = 0; i < text.length(); i++) {
             char c = text.charAt(i);
@@ -180,10 +211,10 @@ public class SlateFontRenderer {
             float u2 = (charX[idx] + charW[idx]) / (float) ATLAS_SIZE;
             float v2 = (charY[idx] + charH[idx]) / (float) ATLAS_SIZE;
 
-            GL11.glTexCoord2f(u1, v1); GL11.glVertex2f(curX, y);
-            GL11.glTexCoord2f(u1, v2); GL11.glVertex2f(curX, y + gh);
-            GL11.glTexCoord2f(u2, v2); GL11.glVertex2f(curX + gw, y + gh);
-            GL11.glTexCoord2f(u2, v1); GL11.glVertex2f(curX + gw, y);
+            GL11.glTexCoord2f(u1, v1); GL11.glVertex2f(curX, sy);
+            GL11.glTexCoord2f(u1, v2); GL11.glVertex2f(curX, sy + gh);
+            GL11.glTexCoord2f(u2, v2); GL11.glVertex2f(curX + gw, sy + gh);
+            GL11.glTexCoord2f(u2, v1); GL11.glVertex2f(curX + gw, sy);
             curX += gw;
         }
         GL11.glEnd();
