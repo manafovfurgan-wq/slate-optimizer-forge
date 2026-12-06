@@ -21,6 +21,7 @@ public class SlateClient {
     public boolean blurBackground = true;
     public float blurRadius = 20.0F;
     public float uiOpacity = 1.0F;
+    public float guiScale = 0.0F; // 0.0F = Auto (targets 2x effective scale), else manual multiplier
     public int animationSpeedMode = 1; // 0 = Snappy, 1 = Smooth, 2 = Instant
     public boolean rememberWindowPositions = true;
 
