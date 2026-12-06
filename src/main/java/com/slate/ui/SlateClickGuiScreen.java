@@ -33,7 +33,6 @@ public class SlateClickGuiScreen extends GuiScreen {
     private static final List<SlateWindow> WINDOWS = new ArrayList<SlateWindow>();
     private static boolean windowsInitialized = false;
     private static boolean textInputFocused = false;
-    private static int accentPresetIndex = 0; // 0 = Emerald, 1 = Monochrome
     private static final float[] GUI_SCALE_PRESETS = new float[]{
             0.0F, 0.75F, 1.0F, 1.25F, 1.5F, 1.75F, 2.0F, 2.25F, 2.5F
     };
@@ -68,6 +67,9 @@ public class SlateClickGuiScreen extends GuiScreen {
 
     private Setting.ColorSetting draggingColorHue = null;
     private Setting.ColorSetting draggingColorAlpha = null;
+    private boolean draggingThemeHue = false;
+    private boolean draggingThemeBri = false;
+    private boolean draggingThemeSat = false;
     private double draggingColorX = 0.0D;
     private double draggingColorW = 100.0D;
 
@@ -282,7 +284,7 @@ public class SlateClickGuiScreen extends GuiScreen {
 
         WINDOWS.add(new SlateWindow("profiles", "Profiles", SlateWindow.Kind.PROFILES, null, 130.0F, SlateMetrics.MARGIN_Y, 122.0F, 240.0F, false));
         WINDOWS.add(new SlateWindow("macros", "Macros", SlateWindow.Kind.MACROS, null, 130.0F, SlateMetrics.MARGIN_Y, 132.0F, 250.0F, false));
-        WINDOWS.add(new SlateWindow("ui_theme", "UI & Theme", SlateWindow.Kind.UI_THEME, null, 130.0F, SlateMetrics.MARGIN_Y, 132.0F, 260.0F, false));
+        WINDOWS.add(new SlateWindow("ui_theme", "UI & Theme", SlateWindow.Kind.UI_THEME, null, 130.0F, SlateMetrics.MARGIN_Y, 136.0F, 270.0F, false));
         WINDOWS.add(new SlateWindow("credits", "Credits", SlateWindow.Kind.CREDITS, null, 130.0F, SlateMetrics.MARGIN_Y, 118.0F, 120.0F, false));
 
         if (SlateClient.get().rememberWindowPositions) {
@@ -385,20 +387,27 @@ public class SlateClickGuiScreen extends GuiScreen {
         return t;
     }
 
+    private static String fitInputText(SlateFontRenderer font, String raw, float maxW, boolean focused) {
+        if (raw == null || raw.isEmpty()) return "";
+        if (font.getStringWidth(raw) <= maxW) return raw;
+        if (focused) {
+            // Keep tail visible while typing so cursor stays inside box
+            int start = raw.length();
+            while (start > 0 && font.getStringWidth(raw.substring(start - 1)) <= maxW) {
+                start--;
+            }
+            return raw.substring(start);
+        }
+        return font.trimToWidth(raw, maxW);
+    }
+
     @Override
     public void drawScreen(int mouseX, int mouseY, float partialTicks) {
         long now = System.nanoTime();
         float dt = (lastFrameNanos == 0L) ? 0.016F : Math.min(0.05F, (now - lastFrameNanos) / 1_000_000_000.0F);
         lastFrameNanos = now;
 
-        if (SlateClient.get().chromaActiveAccent) {
-            SlateTheme.accent = SlateTheme.activeAccentRgb(0.0F);
-            SlateTheme.onAccent = SlateTheme.readableOn(SlateTheme.accent);
-        } else if (accentPresetIndex == 1) {
-            SlateTheme.applyMonochrome();
-        } else {
-            SlateTheme.applyEmerald();
-        }
+        SlateTheme.syncFromClient();
 
         tipKey = null;
         tipTitle = null;
@@ -440,11 +449,32 @@ public class SlateClickGuiScreen extends GuiScreen {
         if (draggingColorAlpha != null) {
             draggingColorAlpha.setOpacity(Math.round(SlateWidgets.pctFromMouse(umx, draggingColorX, draggingColorW) * 100.0F));
         }
+        if (draggingThemeHue) {
+            SlateClient c = SlateClient.get();
+            c.chromaActiveAccent = false;
+            c.themeMonochrome = false;
+            c.themeHue = SlateWidgets.pctFromMouse(umx, draggingColorX, draggingColorW);
+            SlateTheme.syncFromClient();
+        }
+        if (draggingThemeBri) {
+            SlateClient c = SlateClient.get();
+            c.chromaActiveAccent = false;
+            c.themeMonochrome = false;
+            float pct = SlateWidgets.pctFromMouse(umx, draggingColorX, draggingColorW);
+            c.themeBrightness = 0.35F + pct * 0.65F;
+            SlateTheme.syncFromClient();
+        }
+        if (draggingThemeSat) {
+            SlateClient c = SlateClient.get();
+            c.chromaActiveAccent = false;
+            c.themeMonochrome = false;
+            c.themeSaturation = SlateWidgets.pctFromMouse(umx, draggingColorX, draggingColorW);
+            SlateTheme.syncFromClient();
+        }
 
         docsT.to(docsModalModule != null ? 1.0F : 0.0F, SlateMotion.POPOVER_MS);
         float docsP = docsT.update(dt);
 
-        // Full-screen dim veil (raw screen dimensions to avoid 1px border gaps)
         SlateWidgets.backdropVeil(this.width, this.height, p);
 
         SlateRender2D.resetScissor();
@@ -484,9 +514,9 @@ public class SlateClickGuiScreen extends GuiScreen {
             renderDocsModal(docsModalModule, docsP * p, umx, umy, uw, uh);
         }
 
-        // Delayed hover tooltip (suppressed during drag or modal)
         boolean draggingAny = draggingWindow != null || draggingSlider != null || draggingRange != null
-                || draggingColorHue != null || draggingColorAlpha != null;
+                || draggingColorHue != null || draggingColorAlpha != null
+                || draggingThemeHue || draggingThemeBri || draggingThemeSat;
         if (tipKey != null && !draggingAny && docsModalModule == null && activeItemList == null) {
             long nowMs = System.currentTimeMillis();
             if (!tipKey.equals(lastTipKey)) {
@@ -684,7 +714,6 @@ public class SlateClickGuiScreen extends GuiScreen {
         SlateFontRenderer small = SlateFontRenderer.small();
         boolean blink = ((System.currentTimeMillis() / 500L) % 2L == 0L);
 
-        // Toolbar: Bind pill left, Star / Shield / Info right
         String bindTxt = (listeningModuleBind == m) ? "Listening..." : ("Bind: " + SlateInput.getBindName(m.getKeyCode()));
         SlateWidgets.drawerToolbar(small, x, y, width, bindTxt, m.isFavorite(), m.isLegitMode(), alpha);
         if (SlateWidgets.hitBind(mx, my, small, x, y, bindTxt)) {
@@ -721,7 +750,7 @@ public class SlateClickGuiScreen extends GuiScreen {
                 float pct = (float) ((ns.get() - ns.min) / Math.max(0.0001D, ns.max - ns.min));
                 String valStr = (typingNumber == ns) ? (numberEditBuffer + (blink ? "|" : "")) : ns.formatValue();
                 SlateWidgets.singleSlider(small, x, y, width,
-                        small.trimToWidth(ns.name, (float) Math.max(24.0D, width - small.getStringWidth(valStr) - 6.0D)),
+                        small.trimToWidth(ns.name, (float) Math.max(18.0D, width - small.getStringWidth(valStr) - 6.0D)),
                         valStr, Math.max(0.0F, Math.min(1.0F, pct)), alpha);
                 y += SlateMetrics.SINGLE_H;
 
@@ -736,7 +765,7 @@ public class SlateClickGuiScreen extends GuiScreen {
                 float lo = (float) ((rs.getLow() - rs.min) / Math.max(0.0001D, rs.max - rs.min));
                 float hi = (float) ((rs.getHigh() - rs.min) / Math.max(0.0001D, rs.max - rs.min));
                 SlateWidgets.dualSlider(small, x, y, width,
-                        small.trimToWidth(rs.name, (float) Math.max(20.0D, width - small.getStringWidth(rangeTxt) - 6.0D)),
+                        small.trimToWidth(rs.name, (float) Math.max(16.0D, width - small.getStringWidth(rangeTxt) - 6.0D)),
                         rangeTxt, Math.max(0.0F, Math.min(1.0F, lo)), Math.max(0.0F, Math.min(1.0F, hi)), alpha);
                 y += SlateMetrics.DUAL_H;
 
@@ -745,14 +774,18 @@ public class SlateClickGuiScreen extends GuiScreen {
                 if (SlateWidgets.inside(mx, my, x, y, width, SlateMetrics.DROPDOWN_H)) {
                     setTooltip(sKey, ms.name, ms.description, formatHints(ms, "LMB: dropdown | RMB: quick-cycle."));
                 }
-                SlateWidgets.dropdown(small, x, y, width,
-                        small.trimToWidth(ms.name, (float) Math.max(24.0D, width - small.getStringWidth(ms.getMode()) - 20.0D)),
-                        ms.getMode(), alpha);
+                // Trim both value and label cleanly so they never collide inside compact panels
+                double innerW = Math.max(24.0D, width - 22.0D);
+                String modeVal = small.trimToWidth(ms.getMode(), (float) (innerW * 0.56D));
+                float valW = small.getStringWidth(modeVal);
+                String lbl = small.trimToWidth(ms.name, (float) Math.max(14.0D, innerW - valW - 4.0D));
+                SlateWidgets.dropdown(small, x, y, width, lbl, modeVal, alpha);
                 y += SlateMetrics.DROPDOWN_H;
                 if (ms.dropdownOpen) {
                     for (int k = 0; k < ms.modes.size(); k++) {
                         boolean mHov = SlateWidgets.inside(mx, my, x, y, width, SlateMetrics.DROPDOWN_OPT_H);
-                        SlateWidgets.dropdownOption(small, x, y, width, ms.modes.get(k), k == ms.getIndex(), mHov, alpha);
+                        SlateWidgets.dropdownOption(small, x, y, width, small.trimToWidth(ms.modes.get(k), (float) (width - 10.0D)),
+                                k == ms.getIndex(), mHov, alpha);
                         y += SlateMetrics.DROPDOWN_OPT_H;
                     }
                     y += 2.0D;
@@ -765,7 +798,7 @@ public class SlateClickGuiScreen extends GuiScreen {
                 }
                 String tag = cs.isChroma() ? "RGB" : (cs.isPureWhite() ? "WHT" : (cs.getOpacity() + "%"));
                 SlateWidgets.colorSlider(small, x, y, width,
-                        small.trimToWidth(cs.name, (float) Math.max(24.0D, width - 36.0D)),
+                        small.trimToWidth(cs.name, (float) Math.max(20.0D, width - 36.0D)),
                         tag, cs.resolveRgb(0.0F), cs.getHue(), cs.getOpacity() / 100.0F, cs.isChroma(), alpha);
                 y += SlateMetrics.COLOR_H;
 
@@ -788,9 +821,9 @@ public class SlateClickGuiScreen extends GuiScreen {
                     setTooltip(sKey, ts.name, ts.description, formatHints(ts, null));
                 }
                 small.drawString(ts.name, (float) x, (float) (y + 1.0D), SlateTheme.withAlpha(SlateTheme.TEXT_MUTED, alpha));
-                SlateWidgets.inputBox(small, x, y + 10.0D, width, 15.0D,
-                        small.trimToWidth(ts.get(), (float) (width - 10.0D)), "Empty...",
-                        focusedTextSetting == ts, blink, alpha);
+                boolean isFoc = (focusedTextSetting == ts);
+                String fitted = fitInputText(small, ts.get(), (float) (width - 11.0D), isFoc);
+                SlateWidgets.inputBox(small, x, y + 10.0D, width, 15.0D, fitted, "Empty...", isFoc, blink, alpha);
                 y += 27.0D;
 
             } else if (s instanceof Setting.ItemListSetting) {
@@ -801,7 +834,6 @@ public class SlateClickGuiScreen extends GuiScreen {
                 y += SlateMetrics.CARD_H + 2.0D;
 
             } else if (s instanceof Setting.ChecklistSetting) {
-                // Rendered via PanicModule checklist below
                 y += 2.0D;
             }
         }
@@ -873,7 +905,9 @@ public class SlateClickGuiScreen extends GuiScreen {
         y += 5.0D;
 
         double addW = 24.0D;
-        SlateWidgets.inputBox(small, px, y, pw - addW - 3.0D, 15.0D, newProfileName, "New profile...", creatingProfileFocused, blink, alpha);
+        SlateWidgets.inputBox(small, px, y, pw - addW - 3.0D, 15.0D,
+                fitInputText(small, newProfileName, (float) (pw - addW - 13.0D), creatingProfileFocused),
+                "New profile...", creatingProfileFocused, blink, alpha);
         boolean hAdd = SlateWidgets.inside(mx, my, px + pw - addW, y, addW, 15.0D);
         SlateWidgets.microButton(small, px + pw - addW, y, addW, 15.0D, "Add", SlateTheme.accent, hAdd, alpha);
         y += 19.0D;
@@ -906,9 +940,13 @@ public class SlateClickGuiScreen extends GuiScreen {
         SlateFontRenderer small = SlateFontRenderer.small();
         boolean blink = ((System.currentTimeMillis() / 500L) % 2L == 0L);
 
-        SlateWidgets.inputBox(small, px, y, pw, 15.0D, macroLabelInput, "Label (e.g. GG)...", macroInputField == 1, blink, alpha);
+        SlateWidgets.inputBox(small, px, y, pw, 15.0D,
+                fitInputText(small, macroLabelInput, (float) (pw - 10.0D), macroInputField == 1),
+                "Label (e.g. GG)...", macroInputField == 1, blink, alpha);
         y += 18.0D;
-        SlateWidgets.inputBox(small, px, y, pw, 15.0D, macroMsgInput, "Chat / cmd (/who)...", macroInputField == 2, blink, alpha);
+        SlateWidgets.inputBox(small, px, y, pw, 15.0D,
+                fitInputText(small, macroMsgInput, (float) (pw - 10.0D), macroInputField == 2),
+                "Chat / cmd (/who)...", macroInputField == 2, blink, alpha);
         y += 18.0D;
 
         double createW = 34.0D;
@@ -948,15 +986,40 @@ public class SlateClickGuiScreen extends GuiScreen {
         double pw = w.width - SlateMetrics.PAD_X * 2.0D;
         double y = startY + 3.0D;
 
+        // 1. Vape-style GUI Theme Color Slider (Hue rainbow bar + Brightness micro-bar + Swatch)
+        int previewRgb = c.resolveThemeAccentRgb();
+        float briPct = Math.max(0.0F, Math.min(1.0F, (c.themeBrightness - 0.35F) / 0.65F));
+        String themeTag = c.chromaActiveAccent ? "RGB" : (c.themeMonochrome ? "WHT" : (Math.round(c.themeBrightness * 100.0F) + "%"));
+        if (SlateWidgets.inside(mx, my, px, y, pw, SlateMetrics.COLOR_H)) {
+            setTooltip("ui_theme_hue", "GUI Theme Color", "Drag rainbow bar for hue, bottom bar for brightness.", "Swatch LMB: Mono White | RMB: Chroma.");
+        }
+        SlateWidgets.colorSlider(small, px, y, pw, "GUI Theme", themeTag, previewRgb, c.themeHue, briPct, c.chromaActiveAccent, alpha);
+        y += SlateMetrics.COLOR_H;
+
+        // 2. Saturation slider
+        if (SlateWidgets.inside(mx, my, px, y, pw, SlateMetrics.SINGLE_H)) {
+            setTooltip("ui_theme_sat", "Saturation", "Adjusts color intensity from soft pastel to vivid.", null);
+        }
+        SlateWidgets.singleSlider(small, px, y, pw, "Saturation", Math.round(c.themeSaturation * 100.0F) + "%", c.themeSaturation, alpha);
+        y += SlateMetrics.SINGLE_H;
+
+        // 3. Quick Accent Preset Chips
+        String[] chipLabels = new String[]{"Emrld", "Crimsn", "Ocean", "Mono"};
+        int[] chipColors = new int[]{0x1F9D6B, 0xF41A5B, 0x2E8BFF, 0xE2E5EA};
+        double chipW = (pw - 6.0D) / 4.0D;
+        for (int i = 0; i < 4; i++) {
+            double bx = px + i * (chipW + 2.0D);
+            boolean hChip = SlateWidgets.inside(mx, my, bx, y, chipW, SlateMetrics.PRESET_BTN_H);
+            SlateWidgets.microButton(small, bx, y, chipW, SlateMetrics.PRESET_BTN_H, chipLabels[i], chipColors[i], hChip, alpha);
+        }
+        y += SlateMetrics.PRESET_BTN_H + 4.0D;
+
+        // 4. Independent GUI Scale
         String scaleTxt = formatGuiScaleLabel();
         if (SlateWidgets.inside(mx, my, px, y, pw, SlateMetrics.TOGGLE_ROW_H)) {
             setTooltip("ui_scale", "GUI Scale", "Scales the Slate ClickGUI independently of Minecraft's GUI scale.", "LMB: scale up | RMB: scale down.");
         }
         drawThemeValueRow(small, px, y, pw, "GUI Scale", scaleTxt, SlateTheme.accent, alpha, mx, my);
-        y += SlateMetrics.TOGGLE_ROW_H;
-
-        String[] presets = new String[]{"Emerald", "Monochrome"};
-        drawThemeValueRow(small, px, y, pw, "Accent Preset", presets[accentPresetIndex], SlateTheme.accent, alpha, mx, my);
         y += SlateMetrics.TOGGLE_ROW_H;
 
         drawThemeValueRow(small, px, y, pw, "Menu Key",
@@ -1072,7 +1135,9 @@ public class SlateClickGuiScreen extends GuiScreen {
         double ix = px + SlateMetrics.PAD_X;
         double iy = py + SlateMetrics.HEADER_H + 6.0D;
         double iw = mw - SlateMetrics.PAD_X * 2.0D - 20.0D;
-        SlateWidgets.inputBox(small, ix, iy, iw, 16.0D, itemListInput, "Add entry (e.g. emerald, 144)...", itemListInputFocused, blink, alpha);
+        SlateWidgets.inputBox(small, ix, iy, iw, 16.0D,
+                fitInputText(small, itemListInput, (float) (iw - 10.0D), itemListInputFocused),
+                "Add entry (e.g. emerald, 144)...", itemListInputFocused, blink, alpha);
 
         double plusX = ix + iw + 4.0D;
         boolean plusHov = SlateWidgets.inside(mx, my, plusX, iy, 16.0D, 16.0D);
@@ -1166,7 +1231,10 @@ public class SlateClickGuiScreen extends GuiScreen {
         if (w.kind == SlateWindow.Kind.MASTER_HUB) return Category.values().length * SlateMetrics.ROW_H + 18.0F + 4 * SlateMetrics.ROW_H + 4.0F;
         if (w.kind == SlateWindow.Kind.PROFILES) return ProfileManager.get().listProfiles().size() * SlateMetrics.ROW_H + 84.0F;
         if (w.kind == SlateWindow.Kind.MACROS) return 66.0F + Math.max(1, MacroManager.get().getMacros().size()) * 16.0F;
-        if (w.kind == SlateWindow.Kind.UI_THEME) return 9 * SlateMetrics.TOGGLE_ROW_H + 28.0F;
+        if (w.kind == SlateWindow.Kind.UI_THEME) {
+            return 3.0F + SlateMetrics.COLOR_H + SlateMetrics.SINGLE_H + (SlateMetrics.PRESET_BTN_H + 4.0F)
+                    + 8 * SlateMetrics.TOGGLE_ROW_H + 23.0F;
+        }
         if (w.kind == SlateWindow.Kind.CREDITS) return 62.0F;
         if (w.kind == SlateWindow.Kind.CATEGORY) {
             List<Module> mods = SlateClient.get().getModulesByCategory(w.category);
@@ -1256,7 +1324,6 @@ public class SlateClickGuiScreen extends GuiScreen {
         macroInputField = 0;
         itemListInputFocused = false;
 
-        // Bottom search bar & popover
         double barW = Math.min(SlateMetrics.SEARCH_W, uw - 24.0D);
         double barH = SlateMetrics.SEARCH_H;
         double barX = SlateWidgets.snap((uw - barW) * 0.5D);
@@ -1295,7 +1362,6 @@ public class SlateClickGuiScreen extends GuiScreen {
             return;
         }
 
-        // Windows front-to-back
         for (int i = WINDOWS.size() - 1; i >= 0; i--) {
             SlateWindow w = WINDOWS.get(i);
             if (!w.open) continue;
@@ -1756,14 +1822,73 @@ public class SlateClickGuiScreen extends GuiScreen {
         double pw = w.width - SlateMetrics.PAD_X * 2.0D;
         double y = startY + 3.0D;
 
-        if (SlateWidgets.inside(mx, my, px, y, pw, SlateMetrics.TOGGLE_ROW_H)) {
-            cycleGuiScale(btn == 1 ? -1 : 1);
+        // 1. GUI Theme Color Slider
+        if (SlateWidgets.inside(mx, my, px, y, pw, SlateMetrics.COLOR_H)) {
+            if (btn == 1) {
+                c.chromaActiveAccent = !c.chromaActiveAccent;
+                SlateTheme.syncFromClient();
+                return;
+            }
+            if (SlateWidgets.hitSwatch(mx, my, px, y, pw)) {
+                c.chromaActiveAccent = false;
+                c.themeMonochrome = !c.themeMonochrome;
+                SlateTheme.syncFromClient();
+                return;
+            }
+            draggingColorX = px;
+            draggingColorW = pw;
+            c.chromaActiveAccent = false;
+            c.themeMonochrome = false;
+            if (SlateWidgets.hitOpacityBar(mx, my, px, y, pw)) {
+                draggingThemeBri = true;
+                c.themeBrightness = 0.35F + SlateWidgets.pctFromMouse(mx, px, pw) * 0.65F;
+            } else {
+                draggingThemeHue = true;
+                c.themeHue = SlateWidgets.pctFromMouse(mx, px, pw);
+            }
+            SlateTheme.syncFromClient();
             return;
         }
-        y += SlateMetrics.TOGGLE_ROW_H;
-        if (SlateWidgets.inside(mx, my, px, y, pw, SlateMetrics.TOGGLE_ROW_H)) {
-            accentPresetIndex = (accentPresetIndex + 1) % 2;
+        y += SlateMetrics.COLOR_H;
+
+        // 2. Saturation Slider
+        if (SlateWidgets.hitRail(mx, my, px, y, pw)) {
+            draggingColorX = px;
+            draggingColorW = pw;
+            draggingThemeSat = true;
             c.chromaActiveAccent = false;
+            c.themeMonochrome = false;
+            c.themeSaturation = SlateWidgets.pctFromMouse(mx, px, pw);
+            SlateTheme.syncFromClient();
+            return;
+        }
+        y += SlateMetrics.SINGLE_H;
+
+        // 3. Quick Preset Chips (Emerald / Crimson / Ocean / Mono)
+        double chipW = (pw - 6.0D) / 4.0D;
+        for (int i = 0; i < 4; i++) {
+            double bx = px + i * (chipW + 2.0D);
+            if (SlateWidgets.inside(mx, my, bx, y, chipW, SlateMetrics.PRESET_BTN_H)) {
+                c.chromaActiveAccent = false;
+                if (i == 0) {
+                    SlateTheme.applyEmerald();
+                } else if (i == 1) {
+                    c.themeHue = 0.95F; c.themeSaturation = 0.88F; c.themeBrightness = 0.95F; c.themeMonochrome = false;
+                    SlateTheme.syncFromClient();
+                } else if (i == 2) {
+                    c.themeHue = 0.585F; c.themeSaturation = 0.82F; c.themeBrightness = 0.96F; c.themeMonochrome = false;
+                    SlateTheme.syncFromClient();
+                } else {
+                    SlateTheme.applyMonochrome();
+                }
+                return;
+            }
+        }
+        y += SlateMetrics.PRESET_BTN_H + 4.0D;
+
+        // 4. Independent GUI Scale
+        if (SlateWidgets.inside(mx, my, px, y, pw, SlateMetrics.TOGGLE_ROW_H)) {
+            cycleGuiScale(btn == 1 ? -1 : 1);
             return;
         }
         y += SlateMetrics.TOGGLE_ROW_H;
@@ -1795,6 +1920,9 @@ public class SlateClickGuiScreen extends GuiScreen {
         draggingRange = null;
         draggingColorHue = null;
         draggingColorAlpha = null;
+        draggingThemeHue = false;
+        draggingThemeBri = false;
+        draggingThemeSat = false;
     }
 
     @Override
