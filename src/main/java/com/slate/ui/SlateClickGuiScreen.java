@@ -13,6 +13,8 @@ import com.slate.module.utility.PanicModule;
 import com.slate.ui.SlateIcons.Icon;
 import com.slate.ui.widgets.SlateWidgets;
 import net.minecraft.client.gui.GuiScreen;
+import net.minecraft.client.gui.ScaledResolution;
+import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.renderer.OpenGlHelper;
 import net.minecraft.util.ResourceLocation;
 import org.lwjgl.input.Keyboard;
@@ -27,32 +29,30 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Slate UI v2 ClickGUI: flat, quiet, single-accent Vape-style layout powered by
- * SlateTheme, SlateMetrics, SlateMotion, SlateIcons, and SlateWidgets.
- */
 public class SlateClickGuiScreen extends GuiScreen {
     private static final List<SlateWindow> WINDOWS = new ArrayList<SlateWindow>();
     private static boolean windowsInitialized = false;
     private static boolean textInputFocused = false;
-    private static int accentPresetIndex = 0; // 0 = Emerald (#1F9D6B), 1 = Monochrome (#F0F2F5)
+    private static int accentPresetIndex = 0; // 0 = Emerald, 1 = Monochrome
+    private static final float[] GUI_SCALE_PRESETS = new float[]{
+            0.0F, 0.75F, 1.0F, 1.25F, 1.5F, 1.75F, 2.0F, 2.25F, 2.5F
+    };
 
-    // Per-module & per-control UI v2 tweens (kept screen-local so Module.java needs zero edits)
-    private final Map<String, SlateMotion.Tween> modEnableT = new HashMap<String, SlateMotion.Tween>();
-    private final Map<String, SlateMotion.Tween> modHoverT = new HashMap<String, SlateMotion.Tween>();
-    private final Map<String, SlateMotion.Tween> modExpandT = new HashMap<String, SlateMotion.Tween>();
-    private final Map<String, SlateMotion.Tween> hubHoverT = new HashMap<String, SlateMotion.Tween>();
-    private final Map<String, SlateMotion.Tween> boolT = new HashMap<String, SlateMotion.Tween>();
+    private static final ResourceLocation BLUR_SHADER = new ResourceLocation("shaders/post/blur.json");
 
     private final SlateMotion.Tween menuT = new SlateMotion.Tween(0.0F);
     private final SlateMotion.Tween docsT = new SlateMotion.Tween(0.0F);
-    private final SlateMotion.Tween modalT = new SlateMotion.Tween(0.0F);
+    private final Map<String, SlateMotion.Tween> modEnableT = new HashMap<String, SlateMotion.Tween>();
+    private final Map<String, SlateMotion.Tween> modHoverT = new HashMap<String, SlateMotion.Tween>();
+    private final Map<String, SlateMotion.Tween> modExpandT = new HashMap<String, SlateMotion.Tween>();
+    private final Map<String, SlateMotion.Tween> boolT = new HashMap<String, SlateMotion.Tween>();
+    private final Map<String, SlateMotion.Tween> hubHoverT = new HashMap<String, SlateMotion.Tween>();
+
     private boolean closing = false;
     private long lastFrameNanos = 0L;
     private boolean blurShaderActive = false;
-    private static final ResourceLocation BLUR_SHADER = new ResourceLocation("shaders/post/blur.json");
 
-    // Drag states
+    // Drag states (in scaled UI space)
     private SlateWindow draggingWindow = null;
     private float dragOffsetX = 0.0F;
     private float dragOffsetY = 0.0F;
@@ -71,17 +71,17 @@ public class SlateClickGuiScreen extends GuiScreen {
     private double draggingColorX = 0.0D;
     private double draggingColorW = 100.0D;
 
-    // Click-to-type numeric editing on slider readouts
-    private Setting.NumberSetting editingNumber = null;
-    private Setting.RangeSetting editingRange = null;
-    private String numericEditBuffer = "";
+    // Click-to-type numeric override
+    private Setting.NumberSetting typingNumber = null;
+    private Setting.RangeSetting typingRange = null;
+    private String numberEditBuffer = "";
 
-    // Bottom-middle search bar
+    // Bottom-Middle Search Bar
     private String searchQuery = "";
     private boolean searchFocused = false;
     private int searchFilterMode = 0; // 0 = All, 1 = Mod, 2 = Set
 
-    // Active keybind / text listeners
+    // Active keybind / text listening
     private Module listeningModuleBind = null;
     private Setting.KeybindSetting listeningKeySetting = null;
     private boolean listeningMenuKey = false;
@@ -97,22 +97,22 @@ public class SlateClickGuiScreen extends GuiScreen {
     private String macroMsgInput = "";
     private String macroCooldownInput = "1000";
 
-    // Allowed Items modal
+    // Allowed Items Modal
     private Setting.ItemListSetting activeItemList = null;
     private String itemListInput = "";
     private boolean itemListInputFocused = false;
 
-    // Docs modal & status toast
-    private Module docsModalModule = null;
+    // Status toast & Module Docs Modal
     private String statusBanner = "";
     private long statusBannerMs = 0L;
+    private Module docsModalModule = null;
 
-    // Delayed hover tooltip (350ms delay + 100ms linear fade)
-    private String pendingTipKey = null;
-    private String pendingTipTitle = null;
-    private String pendingTipBody = null;
-    private String pendingTipExtra = null;
-    private String activeTipKey = null;
+    // Delayed Hover Tooltip (350ms delay + 100ms fade)
+    private String tipKey = null;
+    private String tipTitle = null;
+    private String tipBody = null;
+    private String tipExtra = null;
+    private String lastTipKey = null;
     private long tipHoverStartMs = 0L;
 
     public static boolean isTextFocused() {
@@ -122,6 +122,71 @@ public class SlateClickGuiScreen extends GuiScreen {
     @Override
     public boolean doesGuiPauseGame() {
         return false;
+    }
+
+    private float getUiScale() {
+        float cfg = SlateClient.get().guiScale;
+        if (cfg > 0.05F) return cfg;
+        if (this.mc == null) return 1.0F;
+        ScaledResolution sr = new ScaledResolution(this.mc);
+        int sf = Math.max(1, sr.getScaleFactor());
+        return Math.max(0.75F, Math.min(2.0F, 2.0F / sf));
+    }
+
+    private int uiWidth() {
+        return Math.max(240, Math.round(this.width / getUiScale()));
+    }
+
+    private int uiHeight() {
+        return Math.max(180, Math.round(this.height / getUiScale()));
+    }
+
+    private int toUiX(int rawMouseX) {
+        return Math.round(rawMouseX / getUiScale());
+    }
+
+    private int toUiY(int rawMouseY) {
+        return Math.round(rawMouseY / getUiScale());
+    }
+
+    private String formatGuiScaleLabel() {
+        float cfg = SlateClient.get().guiScale;
+        float eff = getUiScale();
+        String effTxt = formatScaleNum(eff) + "x";
+        return (cfg <= 0.05F) ? ("Auto (" + effTxt + ")") : effTxt;
+    }
+
+    private static String formatScaleNum(float v) {
+        int hundredths = Math.round(v * 100.0F);
+        if (hundredths % 100 == 0) return String.valueOf(hundredths / 100) + ".0";
+        if (hundredths % 10 == 0) return String.format(java.util.Locale.US, "%.1f", v);
+        return String.format(java.util.Locale.US, "%.2f", v);
+    }
+
+    private void cycleGuiScale(int delta) {
+        float cur = SlateClient.get().guiScale;
+        int idx = 0;
+        float bestDiff = Float.MAX_VALUE;
+        for (int i = 0; i < GUI_SCALE_PRESETS.length; i++) {
+            float d = Math.abs(GUI_SCALE_PRESETS[i] - cur);
+            if (d < bestDiff) {
+                bestDiff = d;
+                idx = i;
+            }
+        }
+        int next = (idx + delta) % GUI_SCALE_PRESETS.length;
+        if (next < 0) next += GUI_SCALE_PRESETS.length;
+        SlateClient.get().guiScale = GUI_SCALE_PRESETS[next];
+        clampAllWindows();
+        showStatus("GUI Scale: " + formatGuiScaleLabel());
+    }
+
+    private void clampAllWindows() {
+        int uw = uiWidth();
+        int uh = uiHeight();
+        for (int i = 0; i < WINDOWS.size(); i++) {
+            WINDOWS.get(i).clampToScreen(uw, uh);
+        }
     }
 
     @Override
@@ -135,28 +200,13 @@ public class SlateClickGuiScreen extends GuiScreen {
         applyBlurShader(SlateClient.get().blurBackground);
         reflowOpenWindows(true);
 
+        int uw = uiWidth();
+        int uh = uiHeight();
         for (int i = 0; i < WINDOWS.size(); i++) {
             SlateWindow w = WINDOWS.get(i);
-            w.clampToScreen(this.width, this.height);
+            w.clampToScreen(uw, uh);
             w.openT.snap(0.0F);
             if (w.open) w.openT.to(1.0F, SlateMotion.WINDOW_OPEN_MS);
-        }
-
-        // Snap module & boolean tweens to current states on menu open
-        List<Module> all = SlateClient.get().getModules();
-        for (int i = 0; i < all.size(); i++) {
-            Module m = all.get(i);
-            tweenFor(modEnableT, m.id, m.isEnabled() ? 1.0F : 0.0F).snap(m.isEnabled() ? 1.0F : 0.0F);
-            tweenFor(modExpandT, m.id, m.expanded ? 1.0F : 0.0F).snap(m.expanded ? 1.0F : 0.0F);
-            tweenFor(modHoverT, m.id, 0.0F).snap(0.0F);
-            List<Setting> sets = m.getSettings();
-            for (int j = 0; j < sets.size(); j++) {
-                Setting s = sets.get(j);
-                if (s instanceof Setting.BoolSetting) {
-                    float v = ((Setting.BoolSetting) s).get() ? 1.0F : 0.0F;
-                    tweenFor(boolT, m.id + ":" + s.id, v).snap(v);
-                }
-            }
         }
     }
 
@@ -164,36 +214,30 @@ public class SlateClickGuiScreen extends GuiScreen {
     public void onGuiClosed() {
         applyBlurShader(false);
         Keyboard.enableRepeatEvents(false);
-        clearInteractiveStates();
+        SlateRender2D.setScissorScale(1.0F);
+        SlateRender2D.resetScissor();
         textInputFocused = false;
+        clearTransientFocus();
         saveWindowLayout();
         ProfileManager.get().saveActiveProfile();
         MacroManager.get().save();
     }
 
-    private void clearInteractiveStates() {
-        docsModalModule = null;
+    private void clearTransientFocus() {
         activeItemList = null;
+        docsModalModule = null;
         searchFocused = false;
         focusedTextSetting = null;
         creatingProfileFocused = false;
         macroInputField = 0;
         itemListInputFocused = false;
+        typingNumber = null;
+        typingRange = null;
         listeningModuleBind = null;
         listeningKeySetting = null;
         listeningMenuKey = false;
         listeningProfileCycleKey = false;
         listeningMacroIndex = -1;
-        editingNumber = null;
-        editingRange = null;
-        numericEditBuffer = "";
-    }
-
-    private void requestClose() {
-        if (closing) return;
-        closing = true;
-        menuT.to(0.0F, SlateMotion.WINDOW_CLOSE_MS);
-        clearInteractiveStates();
     }
 
     private void applyBlurShader(boolean enable) {
@@ -213,45 +257,33 @@ public class SlateClickGuiScreen extends GuiScreen {
         }
     }
 
+    private void requestClose() {
+        if (closing) return;
+        closing = true;
+        menuT.to(0.0F, SlateMotion.WINDOW_CLOSE_MS);
+        clearTransientFocus();
+    }
+
     private void ensureWindowsCreated() {
-        if (windowsInitialized) {
-            // Enforce v2 widths even across screen resizes
-            for (int i = 0; i < WINDOWS.size(); i++) {
-                SlateWindow w = WINDOWS.get(i);
-                if (w.kind == SlateWindow.Kind.MASTER_HUB) w.width = SlateMetrics.HUB_W;
-                else if (w.kind == SlateWindow.Kind.CATEGORY) w.width = SlateMetrics.PANEL_W;
-                else if (w.kind == SlateWindow.Kind.PROFILES) w.width = SlateMetrics.PANEL_W;
-                else if (w.kind == SlateWindow.Kind.MACROS) w.width = 136.0F;
-                else if (w.kind == SlateWindow.Kind.UI_THEME) w.width = 134.0F;
-                else if (w.kind == SlateWindow.Kind.CREDITS) w.width = SlateMetrics.PANEL_W;
-            }
-            return;
-        }
+        if (windowsInitialized) return;
         windowsInitialized = true;
         WINDOWS.clear();
 
-        float x0 = SlateMetrics.MARGIN_X;
-        float y0 = SlateMetrics.MARGIN_Y;
-        WINDOWS.add(new SlateWindow("hub", SlateClient.CLIENT_NAME, SlateWindow.Kind.MASTER_HUB, null,
-                x0, y0, SlateMetrics.HUB_W, 300.0F, true));
+        WINDOWS.add(new SlateWindow("hub", "SLATE", SlateWindow.Kind.MASTER_HUB, null,
+                SlateMetrics.MARGIN_X, SlateMetrics.MARGIN_Y, SlateMetrics.HUB_W, 300.0F, true));
 
         Category[] cats = Category.values();
         for (int i = 0; i < cats.length; i++) {
             Category c = cats[i];
-            boolean defaultOpen = (i < 5); // Combat, Movement, ESP, Visuals, Utility open cleanly on first launch
-            WINDOWS.add(new SlateWindow("cat_" + c.name().toLowerCase(), c.displayName,
-                    SlateWindow.Kind.CATEGORY, c,
-                    x0 + SlateMetrics.HUB_W + SlateMetrics.GAP, y0, SlateMetrics.PANEL_W, 290.0F, defaultOpen));
+            WINDOWS.add(new SlateWindow("cat_" + c.name().toLowerCase(), c.displayName, SlateWindow.Kind.CATEGORY, c,
+                    SlateMetrics.MARGIN_X + SlateMetrics.HUB_W + SlateMetrics.GAP, SlateMetrics.MARGIN_Y,
+                    SlateMetrics.PANEL_W, 270.0F, false));
         }
 
-        WINDOWS.add(new SlateWindow("profiles", "Profiles", SlateWindow.Kind.PROFILES, null,
-                x0 + SlateMetrics.HUB_W + SlateMetrics.GAP, y0, SlateMetrics.PANEL_W, 240.0F, false));
-        WINDOWS.add(new SlateWindow("macros", "Macros", SlateWindow.Kind.MACROS, null,
-                x0 + SlateMetrics.HUB_W + SlateMetrics.GAP, y0, 136.0F, 240.0F, false));
-        WINDOWS.add(new SlateWindow("ui_theme", "UI & Theme", SlateWindow.Kind.UI_THEME, null,
-                x0 + SlateMetrics.HUB_W + SlateMetrics.GAP, y0, 134.0F, 240.0F, false));
-        WINDOWS.add(new SlateWindow("credits", "Credits", SlateWindow.Kind.CREDITS, null,
-                x0 + SlateMetrics.HUB_W + SlateMetrics.GAP, y0, SlateMetrics.PANEL_W, 130.0F, false));
+        WINDOWS.add(new SlateWindow("profiles", "Profiles", SlateWindow.Kind.PROFILES, null, 130.0F, SlateMetrics.MARGIN_Y, 122.0F, 240.0F, false));
+        WINDOWS.add(new SlateWindow("macros", "Macros", SlateWindow.Kind.MACROS, null, 130.0F, SlateMetrics.MARGIN_Y, 132.0F, 250.0F, false));
+        WINDOWS.add(new SlateWindow("ui_theme", "UI & Theme", SlateWindow.Kind.UI_THEME, null, 130.0F, SlateMetrics.MARGIN_Y, 132.0F, 260.0F, false));
+        WINDOWS.add(new SlateWindow("credits", "Credits", SlateWindow.Kind.CREDITS, null, 130.0F, SlateMetrics.MARGIN_Y, 118.0F, 120.0F, false));
 
         if (SlateClient.get().rememberWindowPositions) {
             for (int i = 0; i < WINDOWS.size(); i++) {
@@ -259,7 +291,6 @@ public class SlateClickGuiScreen extends GuiScreen {
                 int[] saved = ProfileManager.get().windowStates.get(w.id);
                 if (saved != null && saved.length >= 3) {
                     w.snapPosition(saved[0], saved[1]);
-                    w.manuallyPositioned = true;
                     if (w.kind != SlateWindow.Kind.MASTER_HUB) {
                         w.open = (saved[2] == 1);
                     }
@@ -270,28 +301,27 @@ public class SlateClickGuiScreen extends GuiScreen {
 
     private void reflowOpenWindows(boolean snapNow) {
         SlateWindow hub = getWindowById("hub");
-        float startX = (hub != null) ? (hub.x + hub.width + SlateMetrics.GAP)
-                : (SlateMetrics.MARGIN_X + SlateMetrics.HUB_W + SlateMetrics.GAP);
+        int uw = uiWidth();
+        float startX = (hub != null) ? (hub.x + hub.width + SlateMetrics.GAP) : (SlateMetrics.MARGIN_X + SlateMetrics.HUB_W + SlateMetrics.GAP);
         float curX = startX;
         float curY = SlateMetrics.MARGIN_Y;
         float maxRowH = 0.0F;
-        float gap = SlateMetrics.GAP;
 
         for (int i = 0; i < WINDOWS.size(); i++) {
             SlateWindow w = WINDOWS.get(i);
             if (w.kind == SlateWindow.Kind.MASTER_HUB || !w.open || w.manuallyPositioned) continue;
 
-            if (curX + w.width > this.width - SlateMetrics.MARGIN_X && curX > startX) {
+            if (curX + w.width > uw - SlateMetrics.MARGIN_X && curX > startX) {
                 curX = startX;
-                curY += Math.max(88.0F, maxRowH) + gap;
+                curY += Math.max(96.0F, maxRowH) + SlateMetrics.GAP;
                 maxRowH = 0.0F;
             }
 
             if (snapNow || w.openT.get() < 0.05F) w.snapPosition(curX, curY);
             else w.glideTo(curX, curY);
 
-            curX += w.width + gap;
-            float estH = Math.min(w.maxHeight, computeWindowContentHeight(w)) + SlateMetrics.HEADER_H;
+            curX += w.width + SlateMetrics.GAP;
+            float estH = Math.min(w.maxHeight, computeWindowContentHeight(w)) + SlateMetrics.HEADER_H + 4.0F;
             if (estH > maxRowH) maxRowH = estH;
         }
     }
@@ -331,12 +361,12 @@ public class SlateClickGuiScreen extends GuiScreen {
         this.statusBannerMs = System.currentTimeMillis();
     }
 
-    private void proposeTooltip(String key, String title, String body, String extra) {
+    private void setTooltip(String key, String title, String body, String extra) {
         if (!SlateClient.get().showTooltips) return;
-        this.pendingTipKey = key;
-        this.pendingTipTitle = title;
-        this.pendingTipBody = body;
-        this.pendingTipExtra = extra;
+        this.tipKey = key;
+        this.tipTitle = title;
+        this.tipBody = body;
+        this.tipExtra = extra;
     }
 
     private SlateWindow getWindowById(String id) {
@@ -346,7 +376,7 @@ public class SlateClickGuiScreen extends GuiScreen {
         return null;
     }
 
-    private static SlateMotion.Tween tweenFor(Map<String, SlateMotion.Tween> map, String key, float init) {
+    private SlateMotion.Tween tweenFor(Map<String, SlateMotion.Tween> map, String key, float init) {
         SlateMotion.Tween t = map.get(key);
         if (t == null) {
             t = new SlateMotion.Tween(init);
@@ -355,7 +385,12 @@ public class SlateClickGuiScreen extends GuiScreen {
         return t;
     }
 
-    private void syncThemeAccent() {
+    @Override
+    public void drawScreen(int mouseX, int mouseY, float partialTicks) {
+        long now = System.nanoTime();
+        float dt = (lastFrameNanos == 0L) ? 0.016F : Math.min(0.05F, (now - lastFrameNanos) / 1_000_000_000.0F);
+        lastFrameNanos = now;
+
         if (SlateClient.get().chromaActiveAccent) {
             SlateTheme.accent = SlateTheme.activeAccentRgb(0.0F);
             SlateTheme.onAccent = SlateTheme.readableOn(SlateTheme.accent);
@@ -364,70 +399,59 @@ public class SlateClickGuiScreen extends GuiScreen {
         } else {
             SlateTheme.applyEmerald();
         }
-    }
 
-    // ------------------------------------------------------------------ render
+        tipKey = null;
+        tipTitle = null;
+        tipBody = null;
+        tipExtra = null;
 
-    @Override
-    public void drawScreen(int mouseX, int mouseY, float partialTicks) {
-        SlateRender2D.resetScissor();
-        long now = System.nanoTime();
-        float dt = (lastFrameNanos == 0L) ? 0.016F : Math.min(0.05F, (now - lastFrameNanos) / 1_000_000_000.0F);
-        lastFrameNanos = now;
-
-        syncThemeAccent();
-
-        pendingTipKey = null;
-        pendingTipTitle = null;
-        pendingTipBody = null;
-        pendingTipExtra = null;
-
-        textInputFocused = searchFocused
-                || focusedTextSetting != null
-                || creatingProfileFocused
-                || itemListInputFocused
-                || macroInputField != 0
-                || editingNumber != null
-                || editingRange != null;
+        textInputFocused = searchFocused || focusedTextSetting != null || creatingProfileFocused
+                || itemListInputFocused || macroInputField != 0 || typingNumber != null || typingRange != null;
 
         float p = menuT.update(dt);
-        if (closing && p <= 0.01F) {
+        if (closing && p <= 0.02F) {
             this.mc.displayGuiScreen(null);
             return;
         }
 
-        // Update active drags
+        float scale = getUiScale();
+        int uw = uiWidth();
+        int uh = uiHeight();
+        int umx = toUiX(mouseX);
+        int umy = toUiY(mouseY);
+
         if (draggingWindow != null) {
-            draggingWindow.snapPosition(mouseX - dragOffsetX, mouseY - dragOffsetY);
-            draggingWindow.clampToScreen(this.width, this.height);
+            draggingWindow.snapPosition(umx - dragOffsetX, umy - dragOffsetY);
+            draggingWindow.clampToScreen(uw, uh);
         }
         if (draggingSlider != null) {
-            float pct = SlateWidgets.pctFromMouse(mouseX, draggingSliderX, draggingSliderW);
+            float pct = SlateWidgets.pctFromMouse(umx, draggingSliderX, draggingSliderW);
             draggingSlider.set(draggingSlider.min + pct * (draggingSlider.max - draggingSlider.min));
         }
         if (draggingRange != null) {
-            float pct = SlateWidgets.dualPctFromMouse(mouseX, draggingRangeX, draggingRangeW);
+            float pct = SlateWidgets.dualPctFromMouse(umx, draggingRangeX, draggingRangeW);
             double val = draggingRange.min + pct * (draggingRange.max - draggingRange.min);
             if (draggingRangeHigh) draggingRange.setHigh(val);
             else draggingRange.setLow(val);
         }
         if (draggingColorHue != null) {
-            draggingColorHue.setHue(SlateWidgets.pctFromMouse(mouseX, draggingColorX, draggingColorW));
+            draggingColorHue.setHue(SlateWidgets.pctFromMouse(umx, draggingColorX, draggingColorW));
         }
         if (draggingColorAlpha != null) {
-            float pct = SlateWidgets.pctFromMouse(mouseX, draggingColorX, draggingColorW);
-            draggingColorAlpha.setOpacity(Math.round(pct * 100.0F));
+            draggingColorAlpha.setOpacity(Math.round(SlateWidgets.pctFromMouse(umx, draggingColorX, draggingColorW) * 100.0F));
         }
 
         docsT.to(docsModalModule != null ? 1.0F : 0.0F, SlateMotion.POPOVER_MS);
         float docsP = docsT.update(dt);
-        modalT.to(activeItemList != null ? 1.0F : 0.0F, SlateMotion.POPOVER_MS);
-        float modalP = modalT.update(dt);
 
-        // 1. Flat backdrop dim veil
+        // Full-screen dim veil (raw screen dimensions to avoid 1px border gaps)
         SlateWidgets.backdropVeil(this.width, this.height, p);
 
-        // 2. Windows back-to-front (fade 0->1 + subtle 4-unit slide up, zero scale)
+        SlateRender2D.resetScissor();
+        SlateRender2D.setScissorScale(scale);
+        GlStateManager.pushMatrix();
+        GlStateManager.scale(scale, scale, 1.0F);
+
         for (int i = 0; i < WINDOWS.size(); i++) {
             SlateWindow w = WINDOWS.get(i);
             if (w != draggingWindow) {
@@ -436,92 +460,88 @@ public class SlateClickGuiScreen extends GuiScreen {
             }
             float wp = w.openT.update(dt);
             float combined = wp * p;
-            if (combined <= 0.01F) continue;
-            renderWindow(w, combined, dt, mouseX, mouseY);
+            if (combined <= 0.02F) continue;
+            renderWindow(w, combined, dt, umx, umy, uw, uh);
         }
 
-        // 3. Bottom-middle floating search bar & upward popover
-        renderBottomSearchBar(p, mouseX, mouseY);
+        renderBottomSearchBar(p, umx, umy, uw, uh);
 
-        // 4. Floating Allowed Items modal
-        if (modalP > 0.01F && activeItemList != null) {
-            renderItemListModal(activeItemList, modalP * p, mouseX, mouseY);
+        if (activeItemList != null) {
+            renderItemListModal(activeItemList, p, umx, umy, uw, uh);
         }
 
-        // 5. Detailed "i" Docs overlay
-        if (docsP > 0.01F && docsModalModule != null) {
-            renderDocsModal(docsModalModule, docsP * p, mouseX, mouseY);
-        }
-
-        // 6. Top-center compact HUD toast (2s)
         if (!statusBanner.isEmpty() && System.currentTimeMillis() - statusBannerMs < (long) SlateMotion.TOAST_MS) {
             SlateFontRenderer small = SlateFontRenderer.small();
             float tw = small.getStringWidth(statusBanner) + 16.0F;
-            double tx = SlateWidgets.snap((this.width - tw) * 0.5D);
-            double ty = 10.0D;
+            double tx = SlateWidgets.snap((uw - tw) * 0.5D);
+            double ty = 8.0D;
             SlateRender2D.drawRoundedRect(tx, ty, tw, 16.0D, SlateTheme.CORNER_RADIUS, SlateTheme.withAlpha(SlateTheme.BG_WINDOW, 0.96F * p));
             SlateRender2D.drawRoundedOutline(tx, ty, tw, 16.0D, SlateTheme.CORNER_RADIUS, SlateTheme.BORDER_WIDTH, SlateTheme.withAlpha(SlateTheme.accent, 0.45F * p));
             small.drawCenteredString(statusBanner, (float) (tx + tw * 0.5D), small.centerY((float) ty, 16.0F), SlateTheme.withAlpha(SlateTheme.TEXT_PRIMARY, p));
         }
 
-        // 7. Delayed hover tooltip (always on top, suppressed during drag or modals)
-        boolean anyDragging = draggingWindow != null || draggingSlider != null || draggingRange != null
+        if (docsP > 0.02F && docsModalModule != null) {
+            renderDocsModal(docsModalModule, docsP * p, umx, umy, uw, uh);
+        }
+
+        // Delayed hover tooltip (suppressed during drag or modal)
+        boolean draggingAny = draggingWindow != null || draggingSlider != null || draggingRange != null
                 || draggingColorHue != null || draggingColorAlpha != null;
-        if (pendingTipKey != null && !anyDragging && docsModalModule == null && activeItemList == null) {
+        if (tipKey != null && !draggingAny && docsModalModule == null && activeItemList == null) {
             long nowMs = System.currentTimeMillis();
-            if (!pendingTipKey.equals(activeTipKey)) {
-                activeTipKey = pendingTipKey;
+            if (!tipKey.equals(lastTipKey)) {
+                lastTipKey = tipKey;
                 tipHoverStartMs = nowMs;
             }
             long elapsed = nowMs - tipHoverStartMs;
             if (elapsed >= (long) SlateMotion.TOOLTIP_DELAY_MS) {
-                float tipA = Math.min(1.0F, (elapsed - SlateMotion.TOOLTIP_DELAY_MS) / SlateMotion.TOOLTIP_FADE_MS) * p;
-                renderHoverTooltip(mouseX, mouseY, tipA);
+                float fade = Math.min(1.0F, (elapsed - SlateMotion.TOOLTIP_DELAY_MS) / SlateMotion.TOOLTIP_FADE_MS);
+                renderHoverTooltip(umx, umy, fade * p, uw, uh);
             }
         } else {
-            activeTipKey = null;
+            lastTipKey = null;
         }
 
+        GlStateManager.popMatrix();
+        SlateRender2D.setScissorScale(1.0F);
         SlateRender2D.resetScissor();
     }
 
-    private void renderWindow(SlateWindow w, float progress, float dt, int mx, int my) {
+    private void renderWindow(SlateWindow w, float progress, float dt, int mx, int my, int uw, int uh) {
         float alpha = progress;
-        double wx = SlateWidgets.snap(w.x);
-        double wy = SlateWidgets.snap(w.y + 4.0F * (1.0F - progress));
+        float slideY = 4.0F * (1.0F - progress);
 
-        float maxAllowBody = Math.max(48.0F, this.height - (float) wy - SlateMetrics.HEADER_H - 34.0F);
-        float bodyCap = Math.min(w.maxHeight, maxAllowBody);
         float contentH = computeWindowContentHeight(w);
-        float visibleBodyH = Math.min(bodyCap, contentH);
+        float maxBodyH = Math.min(w.maxHeight, Math.max(60.0F, uh - SlateMetrics.HEADER_H - 44.0F));
+        float visibleBodyH = Math.min(maxBodyH, contentH);
         w.maxScroll = Math.max(0.0F, contentH - visibleBodyH);
         if (w.scrollOffset > w.maxScroll) w.scrollOffset = w.maxScroll;
         if (w.scrollOffset < 0.0F) w.scrollOffset = 0.0F;
 
-        double totalH = SlateWidgets.snap(SlateMetrics.HEADER_H + visibleBodyH);
-        w.lastRenderedHeight = (float) totalH;
+        float totalH = SlateMetrics.HEADER_H + visibleBodyH;
+        w.lastRenderedHeight = totalH;
+
+        double wx = SlateWidgets.snap(w.x);
+        double wy = SlateWidgets.snap(w.y + slideY);
+
+        SlateWidgets.panelBody(wx, wy, w.width, totalH, alpha);
 
         SlateFontRenderer bold = SlateFontRenderer.bold();
         SlateFontRenderer small = SlateFontRenderer.small();
+        boolean closeHover = SlateWidgets.hitClose(mx, my, wx, wy, w.width);
 
-        // Flat body (S1, r3, no outline, no shadow)
-        SlateWidgets.panelBody(wx, wy, w.width, totalH, alpha);
-
-        // Header (S2, 22 high)
         if (w.kind == SlateWindow.Kind.MASTER_HUB) {
             renderMasterHubHeader(bold, small, wx, wy, w.width, alpha);
         } else {
             Icon icon = (w.kind == SlateWindow.Kind.CATEGORY && w.category != null)
-                    ? SlateIcons.forCategory(w.category.displayName) : null;
-            boolean closeHov = SlateWidgets.hitClose(mx, my, wx, wy, w.width);
-            SlateWidgets.panelHeader(bold, wx, wy, w.width, w.title, icon, closeHov, true, alpha);
+                    ? SlateIcons.forCategory(w.category.displayName)
+                    : null;
+            SlateWidgets.panelHeader(bold, wx, wy, w.width, w.title, icon, closeHover, true, alpha);
         }
 
-        // Scrollable panel viewport scissor
-        double bodyTop = wy + SlateMetrics.HEADER_H;
-        SlateRender2D.enableScissor(this.mc, wx, bodyTop, w.width, visibleBodyH);
+        SlateRender2D.enableScissor(this.mc, wx, wy + SlateMetrics.HEADER_H, w.width, visibleBodyH);
 
-        double curY = SlateWidgets.snap(bodyTop - w.scrollOffset);
+        double curY = SlateWidgets.snap(wy + SlateMetrics.HEADER_H - w.scrollOffset);
         if (w.kind == SlateWindow.Kind.MASTER_HUB) renderMasterHubBody(w, wx, curY, alpha, dt, mx, my);
         else if (w.kind == SlateWindow.Kind.CATEGORY) renderCategoryBody(w, wx, curY, alpha, dt, mx, my);
         else if (w.kind == SlateWindow.Kind.PROFILES) renderProfilesBody(w, wx, curY, alpha, mx, my);
@@ -532,34 +552,34 @@ public class SlateClickGuiScreen extends GuiScreen {
         SlateRender2D.disableScissor();
     }
 
-    private void renderMasterHubHeader(SlateFontRenderer bold, SlateFontRenderer small,
-                                       double x, double y, double w, float alpha) {
+    private void renderMasterHubHeader(SlateFontRenderer bold, SlateFontRenderer small, double x, double y, double w, float alpha) {
         double h = SlateMetrics.HEADER_H;
         int bg = SlateTheme.withAlpha(SlateTheme.BG_HEADER, alpha);
         SlateRender2D.drawRoundedRect(x, y, w, h, SlateTheme.CORNER_RADIUS, bg);
         SlateRender2D.drawRect(x, y + h - SlateTheme.CORNER_RADIUS, w, SlateTheme.CORNER_RADIUS, bg);
 
-        String brand = "SLATE";
-        double bx = x + SlateMetrics.PAD_X;
-        bold.drawString(brand, (float) bx, bold.centerY((float) y, (float) h), SlateTheme.withAlpha(SlateTheme.TEXT_PRIMARY, alpha));
+        double tx = x + SlateMetrics.PAD_X;
+        bold.drawString("SLATE", (float) tx, bold.centerY((float) y, (float) h), SlateTheme.withAlpha(SlateTheme.TEXT_PRIMARY, alpha));
 
         String ver = "v1.0";
+        double vx = tx + bold.getStringWidth("SLATE") + 4.0D;
         double vw = small.getStringWidth(ver) + 6.0D;
-        double vx = bx + bold.getStringWidth(brand) + 4.0D;
-        double vy = y + (h - 10.0D) * 0.5D;
-        SlateRender2D.drawRoundedRect(vx, vy, vw, 10.0D, SlateTheme.SMALL_RADIUS, SlateTheme.withAlpha(SlateTheme.BG_CONTROL, alpha));
-        small.drawCenteredString(ver, (float) (vx + vw * 0.5D), small.centerY((float) vy, 10.0F), SlateTheme.withAlpha(SlateTheme.TEXT_MUTED, alpha));
+        double vh = 9.5D;
+        SlateRender2D.drawRoundedRect(vx, y + (h - vh) * 0.5D, vw, vh, SlateTheme.SMALL_RADIUS, SlateTheme.withAlpha(SlateTheme.BG_CONTROL, alpha));
+        small.drawCenteredString(ver, (float) (vx + vw * 0.5D), small.centerY((float) (y + (h - vh) * 0.5D), (float) vh),
+                SlateTheme.withAlpha(SlateTheme.TEXT_MUTED, alpha));
 
         String prof = small.trimToWidth(ProfileManager.get().getActiveProfile(), 34.0F);
-        double pw = small.getStringWidth(prof) + 6.0D;
+        double pw = small.getStringWidth(prof) + 7.0D;
         double px = x + w - SlateMetrics.PAD_X - pw;
-        SlateRender2D.drawRoundedRect(px, vy, pw, 10.0D, SlateTheme.SMALL_RADIUS, SlateTheme.withAlpha(SlateTheme.BG_CONTROL, alpha));
-        small.drawCenteredString(prof, (float) (px + pw * 0.5D), small.centerY((float) vy, 10.0F), SlateTheme.withAlpha(SlateTheme.TEXT_SECONDARY, alpha));
+        SlateRender2D.drawRoundedRect(px, y + (h - vh) * 0.5D, pw, vh, SlateTheme.SMALL_RADIUS, SlateTheme.withAlpha(SlateTheme.BG_CONTROL, alpha));
+        small.drawCenteredString(prof, (float) (px + pw * 0.5D), small.centerY((float) (y + (h - vh) * 0.5D), (float) vh),
+                SlateTheme.withAlpha(SlateTheme.TEXT_SECONDARY, alpha));
     }
 
     private void renderMasterHubBody(SlateWindow w, double wx, double startY, float alpha, float dt, int mx, int my) {
         double y = startY;
-        SlateFontRenderer reg = SlateFontRenderer.regular();
+        SlateFontRenderer font = SlateFontRenderer.regular();
         SlateFontRenderer small = SlateFontRenderer.small();
 
         Category[] cats = Category.values();
@@ -568,46 +588,48 @@ public class SlateClickGuiScreen extends GuiScreen {
             SlateWindow cw = getWindowById("cat_" + c.name().toLowerCase());
             boolean isOpen = cw != null && cw.open;
             int enabledCount = SlateClient.get().countEnabledInCategory(c);
-
             boolean hov = SlateWidgets.inside(mx, my, wx, y, w.width, SlateMetrics.ROW_H);
-            SlateMotion.Tween ht = tweenFor(hubHoverT, "cat_" + c.name(), 0.0F);
-            ht.to(hov ? 1.0F : 0.0F, SlateMotion.HOVER_MS);
-            float hv = ht.update(dt);
 
-            SlateWidgets.hubRow(reg, small, wx, y, w.width, c.displayName, enabledCount, isOpen, hv, alpha);
+            SlateMotion.Tween hT = tweenFor(hubHoverT, "cat_" + c.name(), 0.0F);
+            hT.to(hov ? 1.0F : 0.0F, SlateMotion.HOVER_MS);
+            SlateWidgets.hubRow(font, small, wx, y, w.width, c.displayName, enabledCount, isOpen, hT.update(dt), alpha);
             y += SlateMetrics.ROW_H;
         }
 
-        y += 3.0D;
-        SlateWidgets.divider(wx + SlateMetrics.PAD_X, y, w.width - SlateMetrics.PAD_X * 2.0D, alpha);
-        y += 5.0D;
+        SlateWidgets.divider(wx + SlateMetrics.PAD_X, y + 3.0D, w.width - SlateMetrics.PAD_X * 2.0D, alpha);
+        y += 7.0D;
         small.drawString("OTHER", (float) (wx + SlateMetrics.PAD_X), (float) y, SlateTheme.withAlpha(SlateTheme.TEXT_MUTED, alpha));
         y += 11.0D;
 
-        String[][] other = new String[][]{
+        String[][] mgmt = new String[][]{
                 {"profiles", "Profiles"},
                 {"macros", "Macros"},
                 {"ui_theme", "UI & Theme"},
                 {"credits", "Credits"}
         };
-        for (int i = 0; i < other.length; i++) {
-            SlateWindow ow = getWindowById(other[i][0]);
-            boolean isOpen = ow != null && ow.open;
+        for (int i = 0; i < mgmt.length; i++) {
+            SlateWindow mw = getWindowById(mgmt[i][0]);
+            boolean isOpen = mw != null && mw.open;
             boolean hov = SlateWidgets.inside(mx, my, wx, y, w.width, SlateMetrics.ROW_H);
-            SlateMotion.Tween ht = tweenFor(hubHoverT, other[i][0], 0.0F);
-            ht.to(hov ? 1.0F : 0.0F, SlateMotion.HOVER_MS);
-            float hv = ht.update(dt);
+
+            SlateMotion.Tween hT = tweenFor(hubHoverT, "mgmt_" + mgmt[i][0], 0.0F);
+            hT.to(hov ? 1.0F : 0.0F, SlateMotion.HOVER_MS);
+            float hv = hT.update(dt);
 
             if (hv > 0.01F) {
                 SlateRender2D.drawRect(wx, y, w.width, SlateMetrics.ROW_H, SlateTheme.withAlpha(SlateTheme.BG_HOVER, hv * alpha));
             }
-            int col = SlateTheme.lerpRgb(SlateTheme.TEXT_SECONDARY, SlateTheme.TEXT_PRIMARY, isOpen ? 1.0F : hv);
-            reg.drawString(other[i][1], (float) (wx + SlateMetrics.PAD_X), reg.centerY((float) y, SlateMetrics.ROW_H), SlateTheme.withAlpha(col, alpha));
+            int col = SlateTheme.lerpRgb(SlateTheme.TEXT_SECONDARY, SlateTheme.TEXT_PRIMARY, Math.max(hv, isOpen ? 0.55F : 0.0F));
+            font.drawString(mgmt[i][1], (float) (wx + SlateMetrics.PAD_X), font.centerY((float) y, SlateMetrics.ROW_H),
+                    SlateTheme.withAlpha(col, alpha));
+
             double rx = wx + w.width - SlateMetrics.PAD_X - 3.0D;
             if (isOpen) {
-                SlateRender2D.drawRect(rx - 2.5D, y + SlateMetrics.ROW_H * 0.5D - 0.25D, 5.0D, 0.5D, SlateTheme.withAlpha(SlateTheme.TEXT_MUTED, alpha));
+                SlateRender2D.drawRect(rx - 2.5D, y + SlateMetrics.ROW_H * 0.5D - 0.25D, 5.0D, 0.5D,
+                        SlateTheme.withAlpha(SlateTheme.TEXT_MUTED, alpha));
             } else {
-                SlateIcons.draw(Icon.CHEVRON_RIGHT, rx, y + SlateMetrics.ROW_H * 0.5D, 5.0D, 0.5F, SlateTheme.withAlpha(SlateTheme.TEXT_MUTED, alpha));
+                SlateIcons.draw(Icon.CHEVRON_RIGHT, rx, y + SlateMetrics.ROW_H * 0.5D, 5.0D, 0.5F,
+                        SlateTheme.withAlpha(SlateTheme.TEXT_MUTED, alpha));
             }
             y += SlateMetrics.ROW_H;
         }
@@ -615,197 +637,188 @@ public class SlateClickGuiScreen extends GuiScreen {
 
     private void renderCategoryBody(SlateWindow w, double wx, double startY, float alpha, float dt, int mx, int my) {
         List<Module> mods = SlateClient.get().getModulesByCategory(w.category);
-        SlateFontRenderer reg = SlateFontRenderer.regular();
+        SlateFontRenderer font = SlateFontRenderer.regular();
         SlateFontRenderer small = SlateFontRenderer.small();
 
         if (mods.isEmpty()) {
-            small.drawCenteredString("No modules", (float) (wx + w.width * 0.5D), (float) (startY + 8.0D), SlateTheme.withAlpha(SlateTheme.TEXT_MUTED, alpha));
+            small.drawCenteredString("No modules", (float) (wx + w.width * 0.5D), (float) (startY + 8.0D),
+                    SlateTheme.withAlpha(SlateTheme.TEXT_MUTED, alpha));
             return;
         }
 
         double y = startY;
+        float maxNameW = w.width - SlateMetrics.PAD_X * 2.0F - 12.0F;
         for (int i = 0; i < mods.size(); i++) {
             Module m = mods.get(i);
             boolean hov = SlateWidgets.inside(mx, my, wx, y, w.width, SlateMetrics.ROW_H);
 
             SlateMotion.Tween enT = tweenFor(modEnableT, m.id, m.isEnabled() ? 1.0F : 0.0F);
-            SlateMotion.Tween hvT = tweenFor(modHoverT, m.id, 0.0F);
-            SlateMotion.Tween exT = tweenFor(modExpandT, m.id, m.expanded ? 1.0F : 0.0F);
-
             enT.to(m.isEnabled() ? 1.0F : 0.0F, SlateMotion.TOGGLE_MS);
-            hvT.to(hov ? 1.0F : 0.0F, SlateMotion.HOVER_MS);
-            exT.to(m.expanded ? 1.0F : 0.0F, SlateMotion.DRAWER_MS);
-
             float en = enT.update(dt);
+
+            SlateMotion.Tween hvT = tweenFor(modHoverT, m.id, 0.0F);
+            hvT.to(hov ? 1.0F : 0.0F, SlateMotion.HOVER_MS);
             float hv = hvT.update(dt);
+
+            SlateMotion.Tween exT = tweenFor(modExpandT, m.id, m.expanded ? 1.0F : 0.0F);
+            exT.to(m.expanded ? 1.0F : 0.0F, SlateMotion.DRAWER_MS);
             float ex = exT.update(dt);
 
-            SlateWidgets.moduleRow(reg, wx, y, w.width, reg.trimToWidth(m.name, w.width - 24.0F), en, hv, alpha);
+            String displayName = font.trimToWidth(m.name, maxNameW);
+            SlateWidgets.moduleRow(font, wx, SlateWidgets.snap(y), w.width, displayName, en, hv, alpha);
             y += SlateMetrics.ROW_H;
 
-            if (ex > 0.005F) {
+            if (ex > 0.002F) {
                 double fullH = computeModuleDrawerHeight(m);
-                double visH = SlateWidgets.beginDrawer(this.mc, wx, y, w.width, fullH, ex, alpha);
-                double cx = wx + SlateMetrics.DRAWER_PAD_X;
-                double cw = w.width - SlateMetrics.DRAWER_PAD_X * 2.0D;
-                double cy = SlateWidgets.snap(y + SlateMetrics.DRAWER_PAD_TOP);
-
-                renderDrawerContents(m, cx, cy, cw, alpha, dt, mx, my);
-
+                double vis = SlateWidgets.beginDrawer(this.mc, wx, SlateWidgets.snap(y), w.width, fullH, ex, alpha);
+                renderModuleDrawerContents(m, wx + SlateMetrics.DRAWER_PAD_X, SlateWidgets.snap(y + SlateMetrics.DRAWER_PAD_TOP),
+                        w.width - SlateMetrics.DRAWER_PAD_X * 2.0D, alpha * Math.min(1.0F, ex * 1.4F), dt, mx, my);
                 SlateWidgets.endDrawer();
-                y = SlateWidgets.snap(y + visH);
+                y += vis;
             }
         }
     }
 
-    private void renderDrawerContents(Module m, double x, double startY, double w, float alpha, float dt, int mx, int my) {
-        SlateFontRenderer small = SlateFontRenderer.small();
+    private void renderModuleDrawerContents(Module m, double x, double startY, double width, float alpha, float dt, int mx, int my) {
         double y = startY;
+        SlateFontRenderer small = SlateFontRenderer.small();
         boolean blink = ((System.currentTimeMillis() / 500L) % 2L == 0L);
 
-        // 1. Drawer top micro-toolbar (Bind pill + Star / Shield / Info)
+        // Toolbar: Bind pill left, Star / Shield / Info right
         String bindTxt = (listeningModuleBind == m) ? "Listening..." : ("Bind: " + SlateInput.getBindName(m.getKeyCode()));
-        SlateWidgets.drawerToolbar(small, x, y, w, bindTxt, m.isFavorite(), m.isLegitMode(), alpha);
-
+        SlateWidgets.drawerToolbar(small, x, y, width, bindTxt, m.isFavorite(), m.isLegitMode(), alpha);
         if (SlateWidgets.hitBind(mx, my, small, x, y, bindTxt)) {
-            proposeTooltip(m.id + ":bind", "Keybind", "Click to assign a key or mouse button.", "Right-click to clear.");
-        } else if (SlateWidgets.hitStar(mx, my, x, y, w)) {
-            proposeTooltip(m.id + ":star", "Favorite Pin", "Pins " + m.name + " to the top of its category.", null);
-        } else if (SlateWidgets.hitShield(mx, my, x, y, w)) {
-            proposeTooltip(m.id + ":shield", "Legit Preset",
-                    m.hasLegitPreset() ? "Toggles tested legit settings (restores custom values when OFF)." : "No legit preset for this module.", null);
-        } else if (SlateWidgets.hitInfo(mx, my, x, y, w)) {
-            proposeTooltip(m.id + ":info", "Module Docs", "Open full documentation card for " + m.name + ".", null);
+            setTooltip("bind_" + m.id, "Module Keybind", "Click to assign a key or mouse button to toggle " + m.name + ".", "Right-click to clear.");
+        } else if (SlateWidgets.hitStar(mx, my, x, y, width)) {
+            setTooltip("star_" + m.id, "Favorite Pin", "Pins " + m.name + " to the top of its category.", null);
+        } else if (m.hasLegitPreset() && SlateWidgets.hitShield(mx, my, x, y, width)) {
+            setTooltip("legit_" + m.id, "Legit Mode", m.isLegitMode() ? "ON: Safe preset active." : "OFF: Click to apply tested legit settings.", "Toggling OFF restores custom values.");
+        } else if (SlateWidgets.hitInfo(mx, my, x, y, width)) {
+            setTooltip("docs_" + m.id, "Module Docs", "Open documentation for " + m.name + ".", null);
         }
-        y += SlateMetrics.TOOLBAR_H + 2.0D;
+        y += SlateMetrics.TOOLBAR_H;
 
-        // 2. Settings controls
-        List<Setting> sets = m.getSettings();
-        for (int i = 0; i < sets.size(); i++) {
-            Setting s = sets.get(i);
-            String tipKey = m.id + ":" + s.id;
+        List<Setting> list = m.getSettings();
+        for (int i = 0; i < list.size(); i++) {
+            Setting s = list.get(i);
+            String sKey = m.id + ":" + s.name + ":" + i;
 
             if (s instanceof Setting.BoolSetting) {
                 Setting.BoolSetting bs = (Setting.BoolSetting) s;
-                SlateMotion.Tween bt = tweenFor(boolT, tipKey, bs.get() ? 1.0F : 0.0F);
-                bt.to(bs.get() ? 1.0F : 0.0F, SlateMotion.TOGGLE_MS);
-                float on = bt.update(dt);
-
-                SlateWidgets.toggleRow(small, x, y, w, small.trimToWidth(bs.name, (float) (w - 22.0D)), on, alpha);
-                if (SlateWidgets.hitToggleRow(mx, my, x, y, w)) {
-                    proposeTooltip(tipKey, bs.name, bs.description, formatHints(bs, null));
+                if (SlateWidgets.hitToggleRow(mx, my, x, y, width)) {
+                    setTooltip(sKey, bs.name, bs.description, formatHints(bs, null));
                 }
+                SlateMotion.Tween bt = tweenFor(boolT, sKey, bs.get() ? 1.0F : 0.0F);
+                bt.to(bs.get() ? 1.0F : 0.0F, SlateMotion.TOGGLE_MS);
+                SlateWidgets.toggleRow(small, x, y, width, small.trimToWidth(bs.name, (float) (width - 20.0D)), bt.update(dt), alpha);
                 y += SlateMetrics.TOGGLE_ROW_H;
 
             } else if (s instanceof Setting.NumberSetting) {
                 Setting.NumberSetting ns = (Setting.NumberSetting) s;
-                float pct = (float) Math.max(0.0D, Math.min(1.0D, (ns.get() - ns.min) / Math.max(0.0001D, ns.max - ns.min)));
-                String valTxt = (editingNumber == ns) ? (numericEditBuffer + (blink ? "|" : "")) : ns.formatValue();
-
-                SlateWidgets.singleSlider(small, x, y, w, small.trimToWidth(ns.name, (float) (w - small.getStringWidth(valTxt) - 6.0D)), valTxt, pct, alpha);
-                if (SlateWidgets.inside(mx, my, x, y, w, SlateMetrics.SINGLE_H)) {
-                    proposeTooltip(tipKey, ns.name, ns.description, formatHints(ns, "Click the number to type an exact value."));
+                if (SlateWidgets.inside(mx, my, x, y, width, SlateMetrics.SINGLE_H)) {
+                    setTooltip(sKey, ns.name, ns.description, formatHints(ns, "Click value to type an exact number."));
                 }
+                float pct = (float) ((ns.get() - ns.min) / Math.max(0.0001D, ns.max - ns.min));
+                String valStr = (typingNumber == ns) ? (numberEditBuffer + (blink ? "|" : "")) : ns.formatValue();
+                SlateWidgets.singleSlider(small, x, y, width,
+                        small.trimToWidth(ns.name, (float) Math.max(24.0D, width - small.getStringWidth(valStr) - 6.0D)),
+                        valStr, Math.max(0.0F, Math.min(1.0F, pct)), alpha);
                 y += SlateMetrics.SINGLE_H;
 
             } else if (s instanceof Setting.RangeSetting) {
                 Setting.RangeSetting rs = (Setting.RangeSetting) s;
-                float lo = (float) Math.max(0.0D, Math.min(1.0D, (rs.getLow() - rs.min) / Math.max(0.0001D, rs.max - rs.min)));
-                float hi = (float) Math.max(lo, Math.min(1.0D, (rs.getHigh() - rs.min) / Math.max(0.0001D, rs.max - rs.min)));
-                String valTxt = (editingRange == rs)
-                        ? (numericEditBuffer + (blink ? "|" : ""))
+                if (SlateWidgets.inside(mx, my, x, y, width, SlateMetrics.DUAL_H)) {
+                    setTooltip(sKey, rs.name, rs.description, formatHints(rs, "Drag > or < thumbs to set Min - Max."));
+                }
+                String rangeTxt = (typingRange == rs)
+                        ? (numberEditBuffer + (blink ? "|" : ""))
                         : (rs.formatNum(rs.getLow()) + " - " + rs.formatNum(rs.getHigh()));
-
-                SlateWidgets.dualSlider(small, x, y, w, small.trimToWidth(rs.name, (float) (w - small.getStringWidth(valTxt) - 6.0D)), valTxt, lo, hi, alpha);
-                if (SlateWidgets.inside(mx, my, x, y, w, SlateMetrics.DUAL_H)) {
-                    proposeTooltip(tipKey, rs.name, rs.description, formatHints(rs, "Drag > or < thumbs to set Min <-> Max."));
-                }
+                float lo = (float) ((rs.getLow() - rs.min) / Math.max(0.0001D, rs.max - rs.min));
+                float hi = (float) ((rs.getHigh() - rs.min) / Math.max(0.0001D, rs.max - rs.min));
+                SlateWidgets.dualSlider(small, x, y, width,
+                        small.trimToWidth(rs.name, (float) Math.max(20.0D, width - small.getStringWidth(rangeTxt) - 6.0D)),
+                        rangeTxt, Math.max(0.0F, Math.min(1.0F, lo)), Math.max(0.0F, Math.min(1.0F, hi)), alpha);
                 y += SlateMetrics.DUAL_H;
-
-            } else if (s instanceof Setting.ColorSetting) {
-                Setting.ColorSetting cs = (Setting.ColorSetting) s;
-                String tag = cs.isChroma() ? "RGB" : (cs.isPureWhite() ? "WHT" : (cs.getOpacity() + "%"));
-                int swatchRgb = cs.resolveRgb(0.0F);
-                SlateWidgets.colorSlider(small, x, y, w, small.trimToWidth(cs.name, (float) (w - 34.0D)),
-                        tag, swatchRgb, cs.getHue(), cs.getOpacity() / 100.0F, cs.isChroma(), alpha);
-                if (SlateWidgets.inside(mx, my, x, y, w, SlateMetrics.COLOR_H)) {
-                    proposeTooltip(tipKey, cs.name, cs.description,
-                            formatHints(cs, "Swatch LMB: White | RMB: Chroma | Bottom bar: Opacity."));
-                }
-                y += SlateMetrics.COLOR_H;
 
             } else if (s instanceof Setting.ModeSetting) {
                 Setting.ModeSetting ms = (Setting.ModeSetting) s;
-                SlateWidgets.dropdown(small, x, y, w, small.trimToWidth(ms.name, (float) (w - 46.0D)), ms.getMode(), alpha);
-                if (SlateWidgets.inside(mx, my, x, y, w, SlateMetrics.DROPDOWN_H)) {
-                    proposeTooltip(tipKey, ms.name, ms.description, formatHints(ms, "LMB: dropdown | RMB: quick-cycle."));
+                if (SlateWidgets.inside(mx, my, x, y, width, SlateMetrics.DROPDOWN_H)) {
+                    setTooltip(sKey, ms.name, ms.description, formatHints(ms, "LMB: dropdown | RMB: quick-cycle."));
                 }
-                y += SlateMetrics.DROPDOWN_H + 1.0D;
-
+                SlateWidgets.dropdown(small, x, y, width,
+                        small.trimToWidth(ms.name, (float) Math.max(24.0D, width - small.getStringWidth(ms.getMode()) - 20.0D)),
+                        ms.getMode(), alpha);
+                y += SlateMetrics.DROPDOWN_H;
                 if (ms.dropdownOpen) {
                     for (int k = 0; k < ms.modes.size(); k++) {
-                        boolean mHov = SlateWidgets.inside(mx, my, x, y, w, SlateMetrics.DROPDOWN_OPT_H);
-                        SlateWidgets.dropdownOption(small, x, y, w, ms.modes.get(k), k == ms.getIndex(), mHov, alpha);
+                        boolean mHov = SlateWidgets.inside(mx, my, x, y, width, SlateMetrics.DROPDOWN_OPT_H);
+                        SlateWidgets.dropdownOption(small, x, y, width, ms.modes.get(k), k == ms.getIndex(), mHov, alpha);
                         y += SlateMetrics.DROPDOWN_OPT_H;
                     }
                     y += 2.0D;
                 }
 
-            } else if (s instanceof Setting.ItemListSetting) {
-                Setting.ItemListSetting ils = (Setting.ItemListSetting) s;
-                boolean hov = SlateWidgets.inside(mx, my, x, y, w, SlateMetrics.CARD_H);
-                SlateWidgets.allowedItemsCard(small, x, y, w, ils.size(), ils.getPreviewSummary(), hov, alpha);
-                if (hov) {
-                    proposeTooltip(tipKey, ils.name, ils.description, formatHints(ils, "Click to open Allowed Items editor."));
+            } else if (s instanceof Setting.ColorSetting) {
+                Setting.ColorSetting cs = (Setting.ColorSetting) s;
+                if (SlateWidgets.inside(mx, my, x, y, width, SlateMetrics.COLOR_H)) {
+                    setTooltip(sKey, cs.name, cs.description, formatHints(cs, "Swatch LMB: White | RMB: Chroma."));
                 }
-                y += SlateMetrics.CARD_H + 2.0D;
+                String tag = cs.isChroma() ? "RGB" : (cs.isPureWhite() ? "WHT" : (cs.getOpacity() + "%"));
+                SlateWidgets.colorSlider(small, x, y, width,
+                        small.trimToWidth(cs.name, (float) Math.max(24.0D, width - 36.0D)),
+                        tag, cs.resolveRgb(0.0F), cs.getHue(), cs.getOpacity() / 100.0F, cs.isChroma(), alpha);
+                y += SlateMetrics.COLOR_H;
 
             } else if (s instanceof Setting.KeybindSetting) {
                 Setting.KeybindSetting ks = (Setting.KeybindSetting) s;
-                boolean hov = SlateWidgets.inside(mx, my, x, y, w, SlateMetrics.TOGGLE_ROW_H);
-                if (hov) proposeTooltip(tipKey, ks.name, ks.description, formatHints(ks, "RMB to clear bind."));
-                small.drawString(small.trimToWidth(ks.name, (float) (w - 34.0D)), (float) x,
+                if (SlateWidgets.inside(mx, my, x, y, width, SlateMetrics.TOGGLE_ROW_H)) {
+                    setTooltip(sKey, ks.name, ks.description, formatHints(ks, "Right-click to clear bind."));
+                }
+                small.drawString(small.trimToWidth(ks.name, (float) (width - 34.0D)), (float) x,
                         small.centerY((float) y, SlateMetrics.TOGGLE_ROW_H), SlateTheme.withAlpha(SlateTheme.TEXT_SECONDARY, alpha));
                 String kt = (listeningKeySetting == ks) ? "..." : SlateInput.getBindName(ks.getKeyCode());
-                small.drawString(kt, (float) (x + w - small.getStringWidth(kt)),
+                small.drawString(kt, (float) (x + width - small.getStringWidth(kt)),
                         small.centerY((float) y, SlateMetrics.TOGGLE_ROW_H),
                         SlateTheme.withAlpha(listeningKeySetting == ks ? SlateTheme.accent : SlateTheme.TEXT_PRIMARY, alpha));
                 y += SlateMetrics.TOGGLE_ROW_H;
 
             } else if (s instanceof Setting.TextSetting) {
                 Setting.TextSetting ts = (Setting.TextSetting) s;
-                small.drawString(ts.name, (float) x, (float) (y + 1.0D), SlateTheme.withAlpha(SlateTheme.TEXT_MUTED, alpha));
-                SlateWidgets.inputBox(small, x, y + 10.0D, w, 15.0D, ts.get(), "Empty...", focusedTextSetting == ts, blink, alpha);
-                if (SlateWidgets.inside(mx, my, x, y, w, 26.0D)) {
-                    proposeTooltip(tipKey, ts.name, ts.description, formatHints(ts, null));
+                if (SlateWidgets.inside(mx, my, x, y, width, 26.0D)) {
+                    setTooltip(sKey, ts.name, ts.description, formatHints(ts, null));
                 }
+                small.drawString(ts.name, (float) x, (float) (y + 1.0D), SlateTheme.withAlpha(SlateTheme.TEXT_MUTED, alpha));
+                SlateWidgets.inputBox(small, x, y + 10.0D, width, 15.0D,
+                        small.trimToWidth(ts.get(), (float) (width - 10.0D)), "Empty...",
+                        focusedTextSetting == ts, blink, alpha);
                 y += 27.0D;
 
+            } else if (s instanceof Setting.ItemListSetting) {
+                Setting.ItemListSetting ils = (Setting.ItemListSetting) s;
+                boolean hov = SlateWidgets.inside(mx, my, x, y, width, SlateMetrics.CARD_H);
+                if (hov) setTooltip(sKey, ils.name, ils.description, formatHints(ils, "Click to edit item whitelist."));
+                SlateWidgets.allowedItemsCard(small, x, y, width, ils.size(), ils.getPreviewSummary(), hov, alpha);
+                y += SlateMetrics.CARD_H + 2.0D;
+
             } else if (s instanceof Setting.ChecklistSetting) {
-                // Rendered via PanicModule dedicated checklist below; show compact count for any other module
-                if (!(m instanceof PanicModule)) {
-                    Setting.ChecklistSetting chk = (Setting.ChecklistSetting) s;
-                    small.drawString(chk.name + " (" + chk.getSelected().size() + ")", (float) x,
-                            small.centerY((float) y, SlateMetrics.TOGGLE_ROW_H), SlateTheme.withAlpha(SlateTheme.TEXT_SECONDARY, alpha));
-                    y += SlateMetrics.TOGGLE_ROW_H;
-                }
+                // Rendered via PanicModule checklist below
+                y += 2.0D;
             }
         }
 
-        // 3. Module-specific quick action widgets (Local Nicker & Panic)
         if (m instanceof LocalNickerModule) {
-            double half = (w - 3.0D) * 0.5D;
+            double half = (width - 4.0D) * 0.5D;
             boolean hRnd = SlateWidgets.inside(mx, my, x, y, half, SlateMetrics.PRESET_BTN_H);
-            boolean hClr = SlateWidgets.inside(mx, my, x + half + 3.0D, y, half, SlateMetrics.PRESET_BTN_H);
+            boolean hClr = SlateWidgets.inside(mx, my, x + half + 4.0D, y, half, SlateMetrics.PRESET_BTN_H);
             SlateWidgets.microButton(small, x, y, half, SlateMetrics.PRESET_BTN_H, "Random Nick", SlateTheme.accent, hRnd, alpha);
-            SlateWidgets.microButton(small, x + half + 3.0D, y, half, SlateMetrics.PRESET_BTN_H, "Clear Aliases", SlateTheme.TEXT_SECONDARY, hClr, alpha);
+            SlateWidgets.microButton(small, x + half + 4.0D, y, half, SlateMetrics.PRESET_BTN_H, "Clear Aliases", SlateTheme.TEXT_SECONDARY, hClr, alpha);
             y += SlateMetrics.PRESET_BTN_H + 3.0D;
         } else if (m instanceof PanicModule) {
             PanicModule pm = (PanicModule) m;
-            double qw = (w - 9.0D) / 4.0D;
+            double qw = (width - 6.0D) / 4.0D;
             String[] presets = new String[]{"Combat", "ESP", "Vis", "Clear"};
             for (int pIdx = 0; pIdx < presets.length; pIdx++) {
-                double bx = x + pIdx * (qw + 3.0D);
+                double bx = x + pIdx * (qw + 2.0D);
                 boolean hB = SlateWidgets.inside(mx, my, bx, y, qw, SlateMetrics.PRESET_BTN_H);
                 SlateWidgets.microButton(small, bx, y, qw, SlateMetrics.PRESET_BTN_H, presets[pIdx], SlateTheme.TEXT_SECONDARY, hB, alpha);
             }
@@ -815,126 +828,115 @@ public class SlateClickGuiScreen extends GuiScreen {
             for (int rIdx = 0; rIdx < reg.size(); rIdx++) {
                 Module target = reg.get(rIdx);
                 if (target == pm) continue;
-                boolean checked = pm.targetModules.isSelected(target.id);
-                SlateWidgets.checkRow(small, x, y, w, small.trimToWidth(target.name, (float) (w - 14.0D)), checked, alpha);
+                SlateWidgets.checkRow(small, x, y, width, small.trimToWidth(target.name, (float) (width - 14.0D)),
+                        pm.targetModules.isSelected(target.id), alpha);
                 y += SlateMetrics.CHECK_ROW_H;
             }
             y += 2.0D;
         }
 
-        // 4. Footer: Reset Defaults
-        boolean hRst = SlateWidgets.inside(mx, my, x, y, w, SlateMetrics.FOOTER_H);
-        SlateWidgets.resetDefaults(small, x, y, w, hRst, alpha);
+        boolean hoverRst = SlateWidgets.inside(mx, my, x, y, width, SlateMetrics.FOOTER_H);
+        SlateWidgets.resetDefaults(small, x, y, width, hoverRst, alpha);
     }
 
     private void renderProfilesBody(SlateWindow w, double wx, double startY, float alpha, int mx, int my) {
-        SlateFontRenderer reg = SlateFontRenderer.regular();
+        double y = startY;
+        SlateFontRenderer font = SlateFontRenderer.regular();
         SlateFontRenderer small = SlateFontRenderer.small();
         List<String> profiles = ProfileManager.get().listProfiles();
         String active = ProfileManager.get().getActiveProfile();
         boolean blink = ((System.currentTimeMillis() / 500L) % 2L == 0L);
 
-        double y = startY;
         for (int i = 0; i < profiles.size(); i++) {
             String name = profiles.get(i);
             boolean isAct = name.equalsIgnoreCase(active);
             boolean hov = SlateWidgets.inside(mx, my, wx, y, w.width, SlateMetrics.ROW_H);
-
             int bg = isAct ? SlateTheme.accent : (hov ? SlateTheme.BG_HOVER : SlateTheme.BG_SURFACE);
             SlateRender2D.drawRect(wx, y, w.width, SlateMetrics.ROW_H, SlateTheme.withAlpha(bg, alpha));
             int txtCol = isAct ? SlateTheme.onAccent : (hov ? SlateTheme.TEXT_HOVER : SlateTheme.TEXT_SECONDARY);
-            reg.drawString(reg.trimToWidth(name, w.width - 36.0F), (float) (wx + SlateMetrics.PAD_X),
-                    reg.centerY((float) y, SlateMetrics.ROW_H), SlateTheme.withAlpha(txtCol, alpha));
+            font.drawString(font.trimToWidth(name, w.width - 38.0F), (float) (wx + SlateMetrics.PAD_X),
+                    font.centerY((float) y, SlateMetrics.ROW_H), SlateTheme.withAlpha(txtCol, alpha));
 
             if (isAct) {
-                String tag = "active";
-                small.drawString(tag, (float) (wx + w.width - SlateMetrics.PAD_X - small.getStringWidth(tag)),
+                small.drawString("active", (float) (wx + w.width - SlateMetrics.PAD_X - small.getStringWidth("active")),
                         small.centerY((float) y, SlateMetrics.ROW_H), SlateTheme.withAlpha(SlateTheme.onAccent, 0.85F * alpha));
             } else if (!"Default".equalsIgnoreCase(name)) {
-                boolean hx = SlateWidgets.inside(mx, my, wx + w.width - 16.0D, y, 16.0D, SlateMetrics.ROW_H);
-                SlateIcons.draw(Icon.CLOSE, wx + w.width - SlateMetrics.PAD_X - 3.0D, y + SlateMetrics.ROW_H * 0.5D,
-                        5.5D, 0.55F, SlateTheme.withAlpha(hx ? SlateTheme.CLOSE_RED_HOVER : SlateTheme.TEXT_MUTED, alpha));
+                boolean hDel = SlateWidgets.inside(mx, my, wx + w.width - 16.0D, y, 16.0D, SlateMetrics.ROW_H);
+                SlateIcons.draw(Icon.CLOSE, wx + w.width - SlateMetrics.PAD_X - 3.0D, y + SlateMetrics.ROW_H * 0.5D, 5.5D, 0.5F,
+                        SlateTheme.withAlpha(hDel ? SlateTheme.CLOSE_RED_HOVER : SlateTheme.TEXT_MUTED, alpha));
             }
             y += SlateMetrics.ROW_H;
         }
 
         double px = wx + SlateMetrics.PAD_X;
         double pw = w.width - SlateMetrics.PAD_X * 2.0D;
-        y += 4.0D;
+        y += 5.0D;
 
-        // New profile input + Add
-        double addW = 22.0D;
+        double addW = 24.0D;
         SlateWidgets.inputBox(small, px, y, pw - addW - 3.0D, 15.0D, newProfileName, "New profile...", creatingProfileFocused, blink, alpha);
         boolean hAdd = SlateWidgets.inside(mx, my, px + pw - addW, y, addW, 15.0D);
         SlateWidgets.microButton(small, px + pw - addW, y, addW, 15.0D, "Add", SlateTheme.accent, hAdd, alpha);
         y += 19.0D;
 
-        // Cycle key row
-        boolean hCyc = SlateWidgets.inside(mx, my, px, y, pw, 15.0D);
-        if (hCyc) proposeTooltip("prof:cycle", "Cycle Profile Key", "Rotates through saved profiles in-game.", "RMB to unbind.");
+        boolean hovCycle = SlateWidgets.inside(mx, my, px, y, pw, 15.0D);
+        if (hovCycle) setTooltip("prof_cycle", "Cycle Profile Key", "Rotates through saved profiles in-game.", "Right-click to clear.");
         small.drawString("Cycle Key", (float) px, small.centerY((float) y, 15.0F), SlateTheme.withAlpha(SlateTheme.TEXT_SECONDARY, alpha));
         String cKey = listeningProfileCycleKey ? "Press..." : SlateInput.getBindName(SlateClient.get().profileCycleKeyCode);
         small.drawString(cKey, (float) (px + pw - small.getStringWidth(cKey)), small.centerY((float) y, 15.0F),
                 SlateTheme.withAlpha(listeningProfileCycleKey ? SlateTheme.accent : SlateTheme.TEXT_PRIMARY, alpha));
-        y += 17.0D;
-
-        // Apply All Legit Presets button
-        boolean anyLegit = SlateClient.get().isAnyLegitModeActive();
-        boolean hLeg = SlateWidgets.inside(mx, my, px, y, pw, 15.0D);
-        SlateWidgets.microButton(small, px, y, pw, 15.0D,
-                anyLegit ? "Disable All Legit" : "Apply All Legit Presets", SlateTheme.LEGIT_CYAN, hLeg, alpha);
         y += 18.0D;
 
-        // Export | Import 50/50
-        double half = (pw - 3.0D) * 0.5D;
+        boolean anyLegit = SlateClient.get().isAnyLegitModeActive();
+        boolean hLeg = SlateWidgets.inside(mx, my, px, y, pw, 15.0D);
+        SlateWidgets.microButton(small, px, y, pw, 15.0D, anyLegit ? "Disable Legit Presets" : "Apply Legit Presets",
+                SlateTheme.LEGIT_CYAN, hLeg, alpha);
+        y += 19.0D;
+
+        double half = (pw - 4.0D) * 0.5D;
         boolean hExp = SlateWidgets.inside(mx, my, px, y, half, 15.0D);
-        boolean hImp = SlateWidgets.inside(mx, my, px + half + 3.0D, y, half, 15.0D);
+        boolean hImp = SlateWidgets.inside(mx, my, px + half + 4.0D, y, half, 15.0D);
         SlateWidgets.microButton(small, px, y, half, 15.0D, "Export", SlateTheme.TEXT_SECONDARY, hExp, alpha);
-        SlateWidgets.microButton(small, px + half + 3.0D, y, half, 15.0D, "Import", SlateTheme.TEXT_SECONDARY, hImp, alpha);
+        SlateWidgets.microButton(small, px + half + 4.0D, y, half, 15.0D, "Import", SlateTheme.TEXT_SECONDARY, hImp, alpha);
     }
 
     private void renderMacrosBody(SlateWindow w, double wx, double startY, float alpha, int mx, int my) {
-        SlateFontRenderer small = SlateFontRenderer.small();
-        boolean blink = ((System.currentTimeMillis() / 500L) % 2L == 0L);
         double px = wx + SlateMetrics.PAD_X;
         double pw = w.width - SlateMetrics.PAD_X * 2.0D;
         double y = startY + 4.0D;
+        SlateFontRenderer small = SlateFontRenderer.small();
+        boolean blink = ((System.currentTimeMillis() / 500L) % 2L == 0L);
 
         SlateWidgets.inputBox(small, px, y, pw, 15.0D, macroLabelInput, "Label (e.g. GG)...", macroInputField == 1, blink, alpha);
-        y += 17.0D;
+        y += 18.0D;
         SlateWidgets.inputBox(small, px, y, pw, 15.0D, macroMsgInput, "Chat / cmd (/who)...", macroInputField == 2, blink, alpha);
-        y += 17.0D;
+        y += 18.0D;
 
         double createW = 34.0D;
         SlateWidgets.inputBox(small, px, y, pw - createW - 3.0D, 15.0D,
-                macroCooldownInput + "ms", "1000ms", macroInputField == 3, blink, alpha);
+                macroCooldownInput.isEmpty() ? "" : (macroCooldownInput + "ms"), "1000ms", macroInputField == 3, blink, alpha);
         boolean hCr = SlateWidgets.inside(mx, my, px + pw - createW, y, createW, 15.0D);
         SlateWidgets.microButton(small, px + pw - createW, y, createW, 15.0D, "Create", SlateTheme.accent, hCr, alpha);
-        y += 19.0D;
-
-        SlateWidgets.divider(px, y, pw, alpha);
-        y += 4.0D;
+        y += 20.0D;
 
         List<MacroManager.MacroEntry> macros = MacroManager.get().getMacros();
         if (macros.isEmpty()) {
-            small.drawCenteredString("No macros yet", (float) (wx + w.width * 0.5D), (float) (y + 3.0D), SlateTheme.withAlpha(SlateTheme.TEXT_MUTED, alpha));
+            small.drawCenteredString("No macros yet", (float) (wx + w.width * 0.5D), (float) (y + 3.0D),
+                    SlateTheme.withAlpha(SlateTheme.TEXT_MUTED, alpha));
             return;
         }
 
         for (int i = 0; i < macros.size(); i++) {
             MacroManager.MacroEntry me = macros.get(i);
-            boolean hov = SlateWidgets.inside(mx, my, wx, y, w.width, 16.0D);
-            if (hov) SlateRender2D.drawRect(wx, y, w.width, 16.0D, SlateTheme.withAlpha(SlateTheme.BG_HOVER, alpha));
+            boolean hRow = SlateWidgets.inside(mx, my, wx, y, w.width, 16.0D);
+            if (hRow) SlateRender2D.drawRect(wx, y, w.width, 16.0D, SlateTheme.withAlpha(SlateTheme.BG_HOVER, alpha));
             small.drawString(small.trimToWidth(me.label, (float) (pw - 44.0D)), (float) px, small.centerY((float) y, 16.0F),
                     SlateTheme.withAlpha(me.enabled ? SlateTheme.TEXT_PRIMARY : SlateTheme.TEXT_MUTED, alpha));
-
             String kTxt = (listeningMacroIndex == i) ? "..." : SlateInput.getBindName(me.keyCode);
-            small.drawString(kTxt, (float) (px + pw - 16.0D - small.getStringWidth(kTxt)), small.centerY((float) y, 16.0F),
+            small.drawString(kTxt, (float) (px + pw - 14.0D - small.getStringWidth(kTxt)), small.centerY((float) y, 16.0F),
                     SlateTheme.withAlpha(listeningMacroIndex == i ? SlateTheme.accent : SlateTheme.TEXT_SECONDARY, alpha));
-
-            boolean hx = SlateWidgets.inside(mx, my, px + pw - 11.0D, y, 11.0D, 16.0D);
-            SlateIcons.draw(Icon.CLOSE, px + pw - 4.0D, y + 8.0D, 5.5D, 0.55F,
-                    SlateTheme.withAlpha(hx ? SlateTheme.CLOSE_RED_HOVER : SlateTheme.TEXT_MUTED, alpha));
+            boolean hDel = SlateWidgets.inside(mx, my, px + pw - 10.0D, y, 10.0D, 16.0D);
+            SlateIcons.draw(Icon.CLOSE, px + pw - 3.5D, y + 8.0D, 5.5D, 0.5F,
+                    SlateTheme.withAlpha(hDel ? SlateTheme.CLOSE_RED_HOVER : SlateTheme.TEXT_MUTED, alpha));
             y += 16.0D;
         }
     }
@@ -946,44 +948,56 @@ public class SlateClickGuiScreen extends GuiScreen {
         double pw = w.width - SlateMetrics.PAD_X * 2.0D;
         double y = startY + 3.0D;
 
-        String[] presets = new String[]{"Emerald", "Mono"};
-        drawThemeValueRow(small, px, y, pw, "Accent Preset", presets[accentPresetIndex], SlateTheme.accent, alpha, mx, my);
-        y += 16.0D;
-        drawThemeValueRow(small, px, y, pw, "Menu Key", listeningMenuKey ? "Press..." : SlateInput.getBindName(c.menuKeyCode),
-                listeningMenuKey ? SlateTheme.accent : SlateTheme.TEXT_PRIMARY, alpha, mx, my);
-        y += 16.0D;
+        String scaleTxt = formatGuiScaleLabel();
+        if (SlateWidgets.inside(mx, my, px, y, pw, SlateMetrics.TOGGLE_ROW_H)) {
+            setTooltip("ui_scale", "GUI Scale", "Scales the Slate ClickGUI independently of Minecraft's GUI scale.", "LMB: scale up | RMB: scale down.");
+        }
+        drawThemeValueRow(small, px, y, pw, "GUI Scale", scaleTxt, SlateTheme.accent, alpha, mx, my);
+        y += SlateMetrics.TOGGLE_ROW_H;
 
-        y = drawThemeToggle(small, "ui:dtap", px, y, pw, "Double-Tap Key", c.menuDoubleTap, alpha, dt);
-        y = drawThemeToggle(small, "ui:blur", px, y, pw, "Backdrop Blur", c.blurBackground, alpha, dt);
-        y = drawThemeToggle(small, "ui:chroma", px, y, pw, "Chroma Accent", c.chromaActiveAccent, alpha, dt);
-        y = drawThemeToggle(small, "ui:tips", px, y, pw, "Hover Tooltips", c.showTooltips, alpha, dt);
+        String[] presets = new String[]{"Emerald", "Monochrome"};
+        drawThemeValueRow(small, px, y, pw, "Accent Preset", presets[accentPresetIndex], SlateTheme.accent, alpha, mx, my);
+        y += SlateMetrics.TOGGLE_ROW_H;
+
+        drawThemeValueRow(small, px, y, pw, "Menu Key",
+                listeningMenuKey ? "Press..." : SlateInput.getBindName(c.menuKeyCode),
+                listeningMenuKey ? SlateTheme.accent : SlateTheme.TEXT_PRIMARY, alpha, mx, my);
+        y += SlateMetrics.TOGGLE_ROW_H;
+
+        drawThemeToggle(small, "ui_dbl", px, y, pw, "Double-Tap Key", c.menuDoubleTap, alpha, dt);
+        y += SlateMetrics.TOGGLE_ROW_H;
+        drawThemeToggle(small, "ui_blur", px, y, pw, "Backdrop Blur", c.blurBackground, alpha, dt);
+        y += SlateMetrics.TOGGLE_ROW_H;
+        drawThemeToggle(small, "ui_chroma", px, y, pw, "Chroma Accent", c.chromaActiveAccent, alpha, dt);
+        y += SlateMetrics.TOGGLE_ROW_H;
+        drawThemeToggle(small, "ui_tips", px, y, pw, "Hover Tooltips", c.showTooltips, alpha, dt);
+        y += SlateMetrics.TOGGLE_ROW_H;
 
         String[] speeds = new String[]{"Snappy", "Smooth", "Instant"};
         drawThemeValueRow(small, px, y, pw, "Motion", speeds[Math.max(0, Math.min(2, c.animationSpeedMode))], SlateTheme.TEXT_PRIMARY, alpha, mx, my);
-        y += 16.0D;
+        y += SlateMetrics.TOGGLE_ROW_H;
 
-        y = drawThemeToggle(small, "ui:pos", px, y, pw, "Save Positions", c.rememberWindowPositions, alpha, dt);
-        y += 3.0D;
+        drawThemeToggle(small, "ui_savepos", px, y, pw, "Save Positions", c.rememberWindowPositions, alpha, dt);
+        y += SlateMetrics.TOGGLE_ROW_H + 3.0D;
 
         boolean hSort = SlateWidgets.inside(mx, my, px, y, pw, 15.0D);
         SlateWidgets.microButton(small, px, y, pw, 15.0D, "Align Grid", SlateTheme.accent, hSort, alpha);
     }
 
-    private void drawThemeValueRow(SlateFontRenderer small, double x, double y, double w,
-                                   String left, String right, int rightCol, float alpha, int mx, int my) {
-        if (SlateWidgets.inside(mx, my, x, y, w, 16.0D)) {
-            SlateRender2D.drawRoundedRect(x - 2.0D, y, w + 4.0D, 15.0D, SlateTheme.SMALL_RADIUS, SlateTheme.withAlpha(SlateTheme.BG_HOVER, alpha));
+    private void drawThemeValueRow(SlateFontRenderer small, double x, double y, double w, String left, String right, int rightRgb, float alpha, int mx, int my) {
+        if (SlateWidgets.inside(mx, my, x - 3.0D, y, w + 6.0D, SlateMetrics.TOGGLE_ROW_H)) {
+            SlateRender2D.drawRoundedRect(x - 3.0D, y + 1.0D, w + 6.0D, SlateMetrics.TOGGLE_ROW_H - 2.0D, SlateTheme.SMALL_RADIUS,
+                    SlateTheme.withAlpha(SlateTheme.BG_HOVER, alpha));
         }
-        small.drawString(left, (float) x, small.centerY((float) y, 15.0F), SlateTheme.withAlpha(SlateTheme.TEXT_SECONDARY, alpha));
-        small.drawString(right, (float) (x + w - small.getStringWidth(right)), small.centerY((float) y, 15.0F), SlateTheme.withAlpha(rightCol, alpha));
+        small.drawString(left, (float) x, small.centerY((float) y, SlateMetrics.TOGGLE_ROW_H), SlateTheme.withAlpha(SlateTheme.TEXT_SECONDARY, alpha));
+        small.drawString(right, (float) (x + w - small.getStringWidth(right)), small.centerY((float) y, SlateMetrics.TOGGLE_ROW_H),
+                SlateTheme.withAlpha(rightRgb, alpha));
     }
 
-    private double drawThemeToggle(SlateFontRenderer small, String key, double x, double y, double w,
-                                   String label, boolean value, float alpha, float dt) {
-        SlateMotion.Tween t = tweenFor(boolT, key, value ? 1.0F : 0.0F);
-        t.to(value ? 1.0F : 0.0F, SlateMotion.TOGGLE_MS);
-        SlateWidgets.toggleRow(small, x, y, w, label, t.update(dt), alpha);
-        return y + SlateMetrics.TOGGLE_ROW_H;
+    private void drawThemeToggle(SlateFontRenderer small, String key, double x, double y, double w, String label, boolean on, float alpha, float dt) {
+        SlateMotion.Tween bt = tweenFor(boolT, key, on ? 1.0F : 0.0F);
+        bt.to(on ? 1.0F : 0.0F, SlateMotion.TOGGLE_MS);
+        SlateWidgets.toggleRow(small, x, y, w, label, bt.update(dt), alpha);
     }
 
     private void renderCreditsBody(SlateWindow w, double wx, double startY, float alpha) {
@@ -992,34 +1006,32 @@ public class SlateClickGuiScreen extends GuiScreen {
         float cx = (float) (wx + w.width * 0.5D);
         bold.drawCenteredString("SlateOptimizer", cx, (float) (startY + 6.0D), SlateTheme.withAlpha(SlateTheme.TEXT_PRIMARY, alpha));
         small.drawCenteredString("v" + SlateClient.CLIENT_VERSION + "  1.8.9 Forge", cx, (float) (startY + 20.0D), SlateTheme.withAlpha(SlateTheme.accent, alpha));
-        small.drawCenteredString("Thewier / OnceBest", cx, (float) (startY + 34.0D), SlateTheme.withAlpha(SlateTheme.TEXT_SECONDARY, alpha));
+        small.drawCenteredString("Author: Thewier / OnceBest", cx, (float) (startY + 34.0D), SlateTheme.withAlpha(SlateTheme.TEXT_SECONDARY, alpha));
         small.drawCenteredString("getslate.xyz", cx, (float) (startY + 46.0D), SlateTheme.withAlpha(SlateTheme.TEXT_MUTED, alpha));
     }
 
-    private void renderBottomSearchBar(float progress, int mx, int my) {
-        double barW = SlateMetrics.SEARCH_W;
+    private void renderBottomSearchBar(float progress, int mx, int my, int uw, int uh) {
+        double barW = Math.min(SlateMetrics.SEARCH_W, uw - 24.0D);
         double barH = SlateMetrics.SEARCH_H;
-        double barX = SlateWidgets.snap((this.width - barW) * 0.5D);
-        double barY = SlateWidgets.snap(this.height - barH - SlateMetrics.SEARCH_BOTTOM_GAP + 4.0D * (1.0F - progress));
+        double barX = SlateWidgets.snap((uw - barW) * 0.5D);
+        double barY = SlateWidgets.snap(uh - barH - SlateMetrics.SEARCH_BOTTOM_GAP + 4.0D * (1.0F - progress));
         boolean blink = ((System.currentTimeMillis() / 500L) % 2L == 0L);
 
         String[] filters = new String[]{"All", "Mod", "Set"};
         String filter = filters[searchFilterMode];
 
-        SlateFontRenderer reg = SlateFontRenderer.regular();
+        SlateFontRenderer font = SlateFontRenderer.regular();
         SlateFontRenderer small = SlateFontRenderer.small();
-
-        SlateWidgets.searchBar(reg, small, barX, barY, barW, searchQuery,
-                "Search modules or settings...", filter, searchFocused, blink, progress);
+        SlateWidgets.searchBar(font, small, barX, barY, barW, searchQuery, "Search modules or settings...", filter, searchFocused, blink, progress);
 
         if (SlateWidgets.hitFilterPill(mx, my, small, barX, barY, barW, filter)) {
-            proposeTooltip("search:filter", "Search Filter", "Cycles search scope: All -> Modules -> Settings.", null);
+            setTooltip("search_filter", "Search Filter", "Cycles search scope: All, Modules, or Settings.", null);
         }
 
         if (!searchQuery.trim().isEmpty()) {
             List<Module> matches = findSearchMatches(searchQuery.trim().toLowerCase());
             int count = Math.min(6, matches.size());
-            double popH = Math.max(SlateMetrics.ROW_H + 4.0D, count * SlateMetrics.ROW_H + 4.0D);
+            double popH = Math.max(20.0D, count * SlateMetrics.ROW_H + 4.0D);
             double popY = SlateWidgets.snap(barY - popH - 4.0D);
             SlateWidgets.panelBody(barX, popY, barW, popH, progress);
 
@@ -1032,103 +1044,99 @@ public class SlateClickGuiScreen extends GuiScreen {
                     double ry = popY + 2.0D + i * SlateMetrics.ROW_H;
                     boolean hov = SlateWidgets.inside(mx, my, barX, ry, barW, SlateMetrics.ROW_H);
                     if (hov) SlateRender2D.drawRect(barX, ry, barW, SlateMetrics.ROW_H, SlateTheme.withAlpha(SlateTheme.BG_HOVER, progress));
-                    reg.drawString(m.name, (float) (barX + SlateMetrics.PAD_X), reg.centerY((float) ry, SlateMetrics.ROW_H),
+                    font.drawString(m.name, (float) (barX + 8.0D), font.centerY((float) ry, SlateMetrics.ROW_H),
                             SlateTheme.withAlpha(m.isEnabled() ? SlateTheme.accent : SlateTheme.TEXT_PRIMARY, progress));
-                    String cat = m.category.displayName;
-                    small.drawString(cat, (float) (barX + barW - SlateMetrics.PAD_X - small.getStringWidth(cat)),
+                    small.drawString(m.category.displayName,
+                            (float) (barX + barW - 8.0D - small.getStringWidth(m.category.displayName)),
                             small.centerY((float) ry, SlateMetrics.ROW_H), SlateTheme.withAlpha(SlateTheme.TEXT_MUTED, progress));
                 }
             }
         }
     }
 
-    private void renderItemListModal(Setting.ItemListSetting ils, float alpha, int mx, int my) {
-        SlateRender2D.drawRect(0, 0, this.width, this.height, SlateTheme.withAlpha(SlateTheme.BACKDROP, 0.45F * alpha));
+    private void renderItemListModal(Setting.ItemListSetting ils, float alpha, int mx, int my, int uw, int uh) {
+        SlateRender2D.drawRect(0, 0, uw, uh, SlateTheme.withAlpha(SlateTheme.BACKDROP, 0.45F * alpha));
         List<String> items = ils.getItems();
-        int showCount = Math.min(9, items.size());
+        int maxShow = Math.min(items.size(), 9);
         double mw = SlateMetrics.MODAL_W;
-        double mh = SlateMetrics.HEADER_H + 30.0D + Math.max(1, showCount) * SlateMetrics.MODAL_ROW_H + 6.0D;
-        double px = SlateWidgets.snap((this.width - mw) * 0.5D);
-        double py = SlateWidgets.snap((this.height - mh) * 0.5D + 4.0D * (1.0F - alpha));
+        double mh = SlateMetrics.HEADER_H + 30.0D + Math.max(1, maxShow) * SlateMetrics.MODAL_ROW_H + 6.0D;
+        double px = SlateWidgets.snap((uw - mw) * 0.5D);
+        double py = SlateWidgets.snap((uh - mh) * 0.5D);
+        boolean blink = ((System.currentTimeMillis() / 500L) % 2L == 0L);
 
         SlateFontRenderer bold = SlateFontRenderer.bold();
         SlateFontRenderer small = SlateFontRenderer.small();
-        boolean blink = ((System.currentTimeMillis() / 500L) % 2L == 0L);
-
         boolean closeHov = SlateWidgets.hitClose(mx, my, px, py, mw);
         SlateWidgets.modalFrame(bold, px, py, mw, mh, ils.name, closeHov, alpha);
 
+        double ix = px + SlateMetrics.PAD_X;
         double iy = py + SlateMetrics.HEADER_H + 6.0D;
-        double inW = mw - SlateMetrics.PAD_X * 2.0D - 19.0D;
-        SlateWidgets.inputBox(small, px + SlateMetrics.PAD_X, iy, inW, 16.0D,
-                itemListInput, "Add entry (e.g. emerald, 144)...", itemListInputFocused, blink, alpha);
+        double iw = mw - SlateMetrics.PAD_X * 2.0D - 20.0D;
+        SlateWidgets.inputBox(small, ix, iy, iw, 16.0D, itemListInput, "Add entry (e.g. emerald, 144)...", itemListInputFocused, blink, alpha);
 
-        double plusX = px + mw - SlateMetrics.PAD_X - 16.0D;
+        double plusX = ix + iw + 4.0D;
         boolean plusHov = SlateWidgets.inside(mx, my, plusX, iy, 16.0D, 16.0D);
         SlateRender2D.drawRoundedRect(plusX, iy, 16.0D, 16.0D, SlateTheme.SMALL_RADIUS,
                 SlateTheme.withAlpha(plusHov ? SlateTheme.BG_CONTROL : SlateTheme.BG_INPUT, alpha));
-        SlateIcons.draw(Icon.PLUS, plusX + 8.0D, iy + 8.0D, 7.0D, 0.6F, SlateTheme.withAlpha(SlateTheme.TEXT_PRIMARY, alpha));
+        SlateIcons.draw(Icon.PLUS, plusX + 8.0D, iy + 8.0D, 7.0D, 0.65F, SlateTheme.withAlpha(SlateTheme.TEXT_PRIMARY, alpha));
 
         double ry = iy + 22.0D;
         if (items.isEmpty()) {
             small.drawCenteredString("Whitelist is empty", (float) (px + mw * 0.5D), (float) (ry + 3.0D),
                     SlateTheme.withAlpha(SlateTheme.TEXT_MUTED, alpha));
         } else {
-            for (int i = 0; i < showCount; i++) {
-                String entry = items.get(i);
-                boolean rmHov = SlateWidgets.inside(mx, my, px + mw - 18.0D, ry, 14.0D, SlateMetrics.MODAL_ROW_H);
-                SlateWidgets.listRow(small, px, ry, mw, small.trimToWidth(entry, (float) (mw - 36.0D)), rmHov, alpha);
+            for (int i = 0; i < maxShow; i++) {
+                boolean remHov = SlateWidgets.inside(mx, my, px + mw - 18.0D, ry, 18.0D, SlateMetrics.MODAL_ROW_H);
+                SlateWidgets.listRow(small, px, ry, mw, small.trimToWidth(items.get(i), (float) (mw - 34.0D)), remHov, alpha);
                 ry += SlateMetrics.MODAL_ROW_H;
             }
         }
     }
 
-    private void renderDocsModal(Module m, float alpha, int mx, int my) {
-        SlateRender2D.drawRect(0, 0, this.width, this.height, SlateTheme.withAlpha(SlateTheme.BACKDROP, 0.45F * alpha));
+    private void renderDocsModal(Module m, float alpha, int mx, int my, int uw, int uh) {
+        SlateRender2D.drawRect(0, 0, uw, uh, SlateTheme.withAlpha(SlateTheme.BACKDROP, 0.45F * alpha));
         SlateFontRenderer bold = SlateFontRenderer.bold();
         SlateFontRenderer reg = SlateFontRenderer.regular();
-
-        double mw = 230.0D;
+        double mw = Math.min(240.0D, uw - 24.0D);
         List<String> wrapped = reg.wrapText(m.detailedDocs.isEmpty() ? "No documentation provided." : m.detailedDocs, (float) (mw - 18.0D));
-        double mh = Math.max(76.0D, SlateMetrics.HEADER_H + 14.0D + wrapped.size() * (reg.getHeight() + 2.5D));
-        double px = SlateWidgets.snap((this.width - mw) * 0.5D);
-        double py = SlateWidgets.snap((this.height - mh) * 0.5D + 4.0D * (1.0F - alpha));
+        double mh = Math.max(78.0D, SlateMetrics.HEADER_H + 14.0D + wrapped.size() * (reg.getHeight() + 2.0D));
+        double px = SlateWidgets.snap((uw - mw) * 0.5D);
+        double py = SlateWidgets.snap((uh - mh) * 0.5D);
 
-        boolean closeHov = SlateWidgets.hitClose(mx, my, px, py, mw);
-        SlateWidgets.modalFrame(bold, px, py, mw, mh, m.name + "  [" + m.category.displayName + "]", closeHov, alpha);
+        SlateWidgets.modalFrame(bold, px, py, mw, mh, m.name + "  [" + m.category.displayName + "]",
+                SlateWidgets.hitClose(mx, my, px, py, mw), alpha);
 
-        double ty = py + SlateMetrics.HEADER_H + 6.0D;
+        double ty = py + SlateMetrics.HEADER_H + 7.0D;
         for (int i = 0; i < wrapped.size(); i++) {
-            reg.drawString(wrapped.get(i), (float) (px + SlateMetrics.PAD_X), (float) ty, SlateTheme.withAlpha(SlateTheme.TEXT_SECONDARY, alpha));
-            ty += reg.getHeight() + 2.5D;
+            reg.drawString(wrapped.get(i), (float) (px + 9.0D), (float) ty, SlateTheme.withAlpha(SlateTheme.TEXT_SECONDARY, alpha));
+            ty += reg.getHeight() + 2.0D;
         }
     }
 
-    private void renderHoverTooltip(int mx, int my, float alpha) {
-        if (pendingTipTitle == null || alpha <= 0.01F) return;
+    private void renderHoverTooltip(int mx, int my, float alpha, int uw, int uh) {
         SlateFontRenderer bold = SlateFontRenderer.bold();
         SlateFontRenderer small = SlateFontRenderer.small();
-        double maxW = SlateMetrics.TOOLTIP_MAX_W;
-        String desc = (pendingTipBody == null) ? "" : pendingTipBody;
+        double maxW = SlateMetrics.TOOLTIP_MAX_W + 30.0D;
+        String desc = (tipBody == null) ? "" : tipBody;
         List<String> lines = small.wrapText(desc, (float) (maxW - 10.0D));
         double lh = small.getHeight() + 1.0D;
-        double estH = 10.0D + bold.getHeight() + 2.0D + lines.size() * lh
-                + ((pendingTipExtra == null || pendingTipExtra.isEmpty()) ? 0.0D : lh + 2.0D);
+        double estH = 10.0D + bold.getHeight() + 2.0D + lines.size() * lh + ((tipExtra == null || tipExtra.isEmpty()) ? 0.0D : lh + 2.0D);
 
         double tx = mx + 10.0D;
         double ty = my + 10.0D;
-        if (tx + maxW > this.width - 4.0D) tx = mx - maxW - 8.0D;
-        if (ty + estH > this.height - 4.0D) ty = my - estH - 8.0D;
+        if (tx + maxW > uw - 6.0D) tx = mx - maxW - 8.0D;
+        if (ty + estH > uh - 6.0D) ty = my - estH - 8.0D;
+        if (tx < 4.0D) tx = 4.0D;
+        if (ty < 4.0D) ty = 4.0D;
 
-        SlateWidgets.tooltip(bold, small, SlateWidgets.snap(tx), SlateWidgets.snap(ty), maxW,
-                pendingTipTitle, desc, pendingTipExtra, alpha);
+        SlateWidgets.tooltip(bold, small, SlateWidgets.snap(tx), SlateWidgets.snap(ty), maxW, tipTitle, desc, tipExtra, alpha);
     }
 
     private static String formatHints(Setting s, String shortcutTip) {
         if (shortcutTip != null && !shortcutTip.isEmpty()) return shortcutTip;
-        if (!s.getExampleHint().isEmpty()) return "Ex: " + s.getExampleHint();
+        if (!s.getExampleHint().isEmpty()) return s.getExampleHint();
         if (!s.getComboHint().isEmpty()) return "Combo: " + s.getComboHint();
-        return null;
+        return "";
     }
 
     private List<Module> findSearchMatches(String q) {
@@ -1154,24 +1162,12 @@ public class SlateClickGuiScreen extends GuiScreen {
         return out;
     }
 
-    // -------------------------------------------------------------- layout math
-
     private float computeWindowContentHeight(SlateWindow w) {
-        if (w.kind == SlateWindow.Kind.MASTER_HUB) {
-            return Category.values().length * SlateMetrics.ROW_H + 19.0F + 4 * SlateMetrics.ROW_H + 4.0F;
-        }
-        if (w.kind == SlateWindow.Kind.PROFILES) {
-            return ProfileManager.get().listProfiles().size() * SlateMetrics.ROW_H + 78.0F;
-        }
-        if (w.kind == SlateWindow.Kind.MACROS) {
-            return 64.0F + Math.max(1, MacroManager.get().getMacros().size()) * 16.0F + 4.0F;
-        }
-        if (w.kind == SlateWindow.Kind.UI_THEME) {
-            return 148.0F;
-        }
-        if (w.kind == SlateWindow.Kind.CREDITS) {
-            return 62.0F;
-        }
+        if (w.kind == SlateWindow.Kind.MASTER_HUB) return Category.values().length * SlateMetrics.ROW_H + 18.0F + 4 * SlateMetrics.ROW_H + 4.0F;
+        if (w.kind == SlateWindow.Kind.PROFILES) return ProfileManager.get().listProfiles().size() * SlateMetrics.ROW_H + 84.0F;
+        if (w.kind == SlateWindow.Kind.MACROS) return 66.0F + Math.max(1, MacroManager.get().getMacros().size()) * 16.0F;
+        if (w.kind == SlateWindow.Kind.UI_THEME) return 9 * SlateMetrics.TOGGLE_ROW_H + 28.0F;
+        if (w.kind == SlateWindow.Kind.CREDITS) return 62.0F;
         if (w.kind == SlateWindow.Kind.CATEGORY) {
             List<Module> mods = SlateClient.get().getModulesByCategory(w.category);
             if (mods.isEmpty()) return 26.0F;
@@ -1179,52 +1175,47 @@ public class SlateClickGuiScreen extends GuiScreen {
             for (int i = 0; i < mods.size(); i++) {
                 Module m = mods.get(i);
                 h += SlateMetrics.ROW_H;
-                float ex = tweenFor(modExpandT, m.id, m.expanded ? 1.0F : 0.0F).get();
-                if (ex > 0.005F) {
-                    h += (float) (computeModuleDrawerHeight(m) * ex);
-                }
+                SlateMotion.Tween exT = modExpandT.get(m.id);
+                float ex = (exT != null) ? exT.get() : (m.expanded ? 1.0F : 0.0F);
+                if (ex > 0.002F) h += computeModuleDrawerHeight(m) * ex;
             }
-            return h + 2.0F;
+            return h;
         }
-        return 60.0F;
+        return 50.0F;
     }
 
-    private double computeModuleDrawerHeight(Module m) {
-        double h = SlateMetrics.DRAWER_PAD_TOP + SlateMetrics.TOOLBAR_H + 2.0D;
+    private float computeModuleDrawerHeight(Module m) {
+        float h = SlateMetrics.DRAWER_PAD_TOP + SlateMetrics.TOOLBAR_H + SlateMetrics.FOOTER_H + SlateMetrics.DRAWER_PAD_BOTTOM;
         List<Setting> sets = m.getSettings();
         for (int i = 0; i < sets.size(); i++) {
             Setting s = sets.get(i);
-            if (s instanceof Setting.BoolSetting) h += SlateMetrics.TOGGLE_ROW_H;
-            else if (s instanceof Setting.NumberSetting) h += SlateMetrics.SINGLE_H;
+            if (s instanceof Setting.NumberSetting) h += SlateMetrics.SINGLE_H;
             else if (s instanceof Setting.RangeSetting) h += SlateMetrics.DUAL_H;
             else if (s instanceof Setting.ColorSetting) h += SlateMetrics.COLOR_H;
-            else if (s instanceof Setting.ItemListSetting) h += SlateMetrics.CARD_H + 2.0D;
-            else if (s instanceof Setting.TextSetting) h += 27.0D;
+            else if (s instanceof Setting.TextSetting) h += 27.0F;
+            else if (s instanceof Setting.ItemListSetting) h += SlateMetrics.CARD_H + 2.0F;
+            else if (s instanceof Setting.ChecklistSetting) h += 2.0F;
             else if (s instanceof Setting.ModeSetting) {
-                h += SlateMetrics.DROPDOWN_H + 1.0D;
+                h += SlateMetrics.DROPDOWN_H;
                 if (((Setting.ModeSetting) s).dropdownOpen) {
-                    h += ((Setting.ModeSetting) s).modes.size() * SlateMetrics.DROPDOWN_OPT_H + 2.0D;
+                    h += ((Setting.ModeSetting) s).modes.size() * SlateMetrics.DROPDOWN_OPT_H + 2.0F;
                 }
-            } else if (s instanceof Setting.ChecklistSetting) {
-                if (!(m instanceof PanicModule)) h += SlateMetrics.TOGGLE_ROW_H;
             } else {
                 h += SlateMetrics.TOGGLE_ROW_H;
             }
         }
-        if (m instanceof LocalNickerModule) {
-            h += SlateMetrics.PRESET_BTN_H + 3.0D;
-        } else if (m instanceof PanicModule) {
-            h += SlateMetrics.PRESET_BTN_H + 3.0D
-                    + Math.max(0, SlateClient.get().getModules().size() - 1) * SlateMetrics.CHECK_ROW_H + 2.0D;
-        }
-        h += SlateMetrics.FOOTER_H + SlateMetrics.DRAWER_PAD_BOTTOM;
+        if (m instanceof LocalNickerModule) h += SlateMetrics.PRESET_BTN_H + 3.0F;
+        if (m instanceof PanicModule) h += SlateMetrics.PRESET_BTN_H + 5.0F + Math.max(0, SlateClient.get().getModules().size() - 1) * SlateMetrics.CHECK_ROW_H;
         return h;
     }
 
-    // ------------------------------------------------------------- mouse input
-
     @Override
-    protected void mouseClicked(int mouseX, int mouseY, int mouseButton) throws IOException {
+    protected void mouseClicked(int rawMouseX, int rawMouseY, int mouseButton) throws IOException {
+        int mx = toUiX(rawMouseX);
+        int my = toUiY(rawMouseY);
+        int uw = uiWidth();
+        int uh = uiHeight();
+
         if (listeningMacroIndex >= 0) {
             List<MacroManager.MacroEntry> list = MacroManager.get().getMacros();
             if (listeningMacroIndex < list.size()) {
@@ -1254,38 +1245,35 @@ public class SlateClickGuiScreen extends GuiScreen {
             return;
         }
         if (activeItemList != null) {
-            handleItemListModalClick(mouseX, mouseY);
+            handleItemListModalClick(mx, my, uw, uh);
             return;
         }
 
-        // Commit any open numeric edit before shifting focus
-        commitNumericEdit();
-
+        commitNumberEdit();
         searchFocused = false;
         focusedTextSetting = null;
         creatingProfileFocused = false;
         macroInputField = 0;
         itemListInputFocused = false;
 
-        // 1. Bottom-middle search bar & upward popover (top-most after modals)
-        double barW = SlateMetrics.SEARCH_W;
+        // Bottom search bar & popover
+        double barW = Math.min(SlateMetrics.SEARCH_W, uw - 24.0D);
         double barH = SlateMetrics.SEARCH_H;
-        double barX = SlateWidgets.snap((this.width - barW) * 0.5D);
-        double barY = SlateWidgets.snap(this.height - barH - SlateMetrics.SEARCH_BOTTOM_GAP);
+        double barX = SlateWidgets.snap((uw - barW) * 0.5D);
+        double barY = SlateWidgets.snap(uh - barH - SlateMetrics.SEARCH_BOTTOM_GAP);
 
         if (!searchQuery.trim().isEmpty()) {
             List<Module> matches = findSearchMatches(searchQuery.trim().toLowerCase());
             int count = Math.min(6, matches.size());
-            double popH = Math.max(SlateMetrics.ROW_H + 4.0D, count * SlateMetrics.ROW_H + 4.0D);
+            double popH = Math.max(20.0D, count * SlateMetrics.ROW_H + 4.0D);
             double popY = SlateWidgets.snap(barY - popH - 4.0D);
-            if (SlateWidgets.inside(mouseX, mouseY, barX, popY, barW, popH)) {
+            if (SlateWidgets.inside(mx, my, barX, popY, barW, popH)) {
                 for (int i = 0; i < count; i++) {
                     double ry = popY + 2.0D + i * SlateMetrics.ROW_H;
-                    if (SlateWidgets.inside(mouseX, mouseY, barX, ry, barW, SlateMetrics.ROW_H)) {
+                    if (SlateWidgets.inside(mx, my, barX, ry, barW, SlateMetrics.ROW_H)) {
                         Module m = matches.get(i);
-                        if (mouseButton == 0) {
-                            m.toggle();
-                        } else {
+                        if (mouseButton == 0) m.toggle();
+                        else {
                             SlateWindow cw = getWindowById("cat_" + m.category.name().toLowerCase());
                             if (cw != null && !cw.open) toggleWindow(cw);
                             expandModuleExclusive(m);
@@ -1297,9 +1285,9 @@ public class SlateClickGuiScreen extends GuiScreen {
             }
         }
 
-        String[] filters = new String[]{"All", "Mod", "Set"};
-        if (SlateWidgets.inside(mouseX, mouseY, barX, barY, barW, barH)) {
-            if (SlateWidgets.hitFilterPill(mouseX, mouseY, SlateFontRenderer.small(), barX, barY, barW, filters[searchFilterMode])) {
+        if (SlateWidgets.inside(mx, my, barX, barY, barW, barH)) {
+            String[] filters = new String[]{"All", "Mod", "Set"};
+            if (SlateWidgets.hitFilterPill(mx, my, SlateFontRenderer.small(), barX, barY, barW, filters[searchFilterMode])) {
                 searchFilterMode = (searchFilterMode + 1) % 3;
                 return;
             }
@@ -1307,40 +1295,85 @@ public class SlateClickGuiScreen extends GuiScreen {
             return;
         }
 
-        // 2. Windows front-to-back
+        // Windows front-to-back
         for (int i = WINDOWS.size() - 1; i >= 0; i--) {
             SlateWindow w = WINDOWS.get(i);
             if (!w.open) continue;
-            double wx = SlateWidgets.snap(w.x);
-            double wy = SlateWidgets.snap(w.y);
-            if (!SlateWidgets.inside(mouseX, mouseY, wx, wy, w.width, w.lastRenderedHeight)) continue;
+            if (!SlateWidgets.inside(mx, my, w.x, w.y, w.width, w.lastRenderedHeight)) continue;
 
-            // Bring clicked window to front
             WINDOWS.remove(i);
             WINDOWS.add(w);
 
-            if (mouseY <= wy + SlateMetrics.HEADER_H) {
-                if (w.kind != SlateWindow.Kind.MASTER_HUB && SlateWidgets.hitClose(mouseX, mouseY, wx, wy, w.width)) {
+            if (my <= w.y + SlateMetrics.HEADER_H) {
+                if (w.kind != SlateWindow.Kind.MASTER_HUB && SlateWidgets.hitClose(mx, my, w.x, w.y, w.width)) {
                     toggleWindow(w);
                     return;
                 }
                 if (mouseButton == 0) {
                     draggingWindow = w;
                     w.manuallyPositioned = true;
-                    dragOffsetX = mouseX - w.x;
-                    dragOffsetY = mouseY - w.y;
+                    dragOffsetX = mx - w.x;
+                    dragOffsetY = my - w.y;
                 }
                 return;
             }
 
-            double curY = SlateWidgets.snap(wy + SlateMetrics.HEADER_H - w.scrollOffset);
-            if (w.kind == SlateWindow.Kind.MASTER_HUB) handleMasterHubClick(w, wx, curY, mouseX, mouseY);
-            else if (w.kind == SlateWindow.Kind.CATEGORY) handleCategoryClick(w, wx, curY, mouseX, mouseY, mouseButton);
-            else if (w.kind == SlateWindow.Kind.PROFILES) handleProfilesClick(w, wx, curY, mouseX, mouseY, mouseButton);
-            else if (w.kind == SlateWindow.Kind.MACROS) handleMacrosClick(w, wx, curY, mouseX, mouseY, mouseButton);
-            else if (w.kind == SlateWindow.Kind.UI_THEME) handleUiThemeClick(w, wx, curY, mouseX, mouseY);
+            double curY = SlateWidgets.snap(w.y + SlateMetrics.HEADER_H - w.scrollOffset);
+            if (w.kind == SlateWindow.Kind.MASTER_HUB) handleMasterHubClick(w, w.x, curY, mx, my);
+            else if (w.kind == SlateWindow.Kind.CATEGORY) handleCategoryClick(w, w.x, curY, mx, my, mouseButton);
+            else if (w.kind == SlateWindow.Kind.PROFILES) handleProfilesClick(w, w.x, curY, mx, my, mouseButton);
+            else if (w.kind == SlateWindow.Kind.MACROS) handleMacrosClick(w, w.x, curY, mx, my, mouseButton);
+            else if (w.kind == SlateWindow.Kind.UI_THEME) handleUiThemeClick(w, w.x, curY, mx, my, mouseButton);
             return;
         }
+    }
+
+    private void handleItemListModalClick(int mx, int my, int uw, int uh) {
+        List<String> items = activeItemList.getItems();
+        int maxShow = Math.min(items.size(), 9);
+        double mw = SlateMetrics.MODAL_W;
+        double mh = SlateMetrics.HEADER_H + 30.0D + Math.max(1, maxShow) * SlateMetrics.MODAL_ROW_H + 6.0D;
+        double px = SlateWidgets.snap((uw - mw) * 0.5D);
+        double py = SlateWidgets.snap((uh - mh) * 0.5D);
+
+        if (!SlateWidgets.inside(mx, my, px, py, mw, mh) || SlateWidgets.hitClose(mx, my, px, py, mw)) {
+            activeItemList = null;
+            itemListInputFocused = false;
+            return;
+        }
+
+        double ix = px + SlateMetrics.PAD_X;
+        double iy = py + SlateMetrics.HEADER_H + 6.0D;
+        double iw = mw - SlateMetrics.PAD_X * 2.0D - 20.0D;
+        if (SlateWidgets.inside(mx, my, ix, iy, iw, 16.0D)) {
+            itemListInputFocused = true;
+            return;
+        }
+        if (SlateWidgets.inside(mx, my, ix + iw + 4.0D, iy, 16.0D, 16.0D)) {
+            if (!itemListInput.trim().isEmpty()) {
+                activeItemList.addItem(itemListInput);
+                itemListInput = "";
+            }
+            return;
+        }
+
+        double ry = iy + 22.0D;
+        for (int i = 0; i < maxShow; i++) {
+            if (SlateWidgets.inside(mx, my, px + mw - 18.0D, ry, 18.0D, SlateMetrics.MODAL_ROW_H)) {
+                activeItemList.removeItem(items.get(i));
+                return;
+            }
+            ry += SlateMetrics.MODAL_ROW_H;
+        }
+    }
+
+    private void expandModuleExclusive(Module target) {
+        boolean next = !target.expanded;
+        List<Module> siblings = SlateClient.get().getModulesByCategory(target.category);
+        for (int i = 0; i < siblings.size(); i++) {
+            siblings.get(i).expanded = false;
+        }
+        target.expanded = next;
     }
 
     private void handleMasterHubClick(SlateWindow w, double wx, double startY, int mx, int my) {
@@ -1353,7 +1386,7 @@ public class SlateClickGuiScreen extends GuiScreen {
             }
             y += SlateMetrics.ROW_H;
         }
-        y += 19.0D;
+        y += 18.0D;
         String[] ids = new String[]{"profiles", "macros", "ui_theme", "credits"};
         for (int i = 0; i < ids.length; i++) {
             if (SlateWidgets.inside(mx, my, wx, y, w.width, SlateMetrics.ROW_H)) {
@@ -1370,62 +1403,60 @@ public class SlateClickGuiScreen extends GuiScreen {
         for (int i = 0; i < mods.size(); i++) {
             Module m = mods.get(i);
             if (SlateWidgets.inside(mx, my, wx, y, w.width, SlateMetrics.ROW_H)) {
-                if (btn == 1) {
-                    expandModuleExclusive(m);
-                } else if (btn == 2) {
-                    listeningModuleBind = m;
-                } else if (btn == 0) {
-                    m.toggle();
-                }
+                if (btn == 1) expandModuleExclusive(m);
+                else if (btn == 0) m.toggle();
+                else if (btn == 2) listeningModuleBind = m;
                 return;
             }
             y += SlateMetrics.ROW_H;
 
-            float ex = tweenFor(modExpandT, m.id, m.expanded ? 1.0F : 0.0F).get();
-            if (ex > 0.005F) {
-                double fullH = computeModuleDrawerHeight(m);
-                double visH = fullH * ex;
-                if (ex > 0.5F && SlateWidgets.inside(mx, my, wx, y, w.width, visH)) {
-                    double cx = wx + SlateMetrics.DRAWER_PAD_X;
-                    double cw = w.width - SlateMetrics.DRAWER_PAD_X * 2.0D;
-                    handleDrawerClick(m, cx, SlateWidgets.snap(y + SlateMetrics.DRAWER_PAD_TOP), cw, mx, my, btn);
+            SlateMotion.Tween exT = modExpandT.get(m.id);
+            float ex = (exT != null) ? exT.get() : (m.expanded ? 1.0F : 0.0F);
+            if (ex > 0.35F) {
+                double dh = computeModuleDrawerHeight(m) * ex;
+                if (SlateWidgets.inside(mx, my, wx, y, w.width, dh)) {
+                    handleDrawerClick(m, wx + SlateMetrics.DRAWER_PAD_X, SlateWidgets.snap(y + SlateMetrics.DRAWER_PAD_TOP),
+                            w.width - SlateMetrics.DRAWER_PAD_X * 2.0D, mx, my, btn);
                     return;
                 }
-                y = SlateWidgets.snap(y + visH);
+                y += dh;
             }
         }
     }
 
-    private void handleDrawerClick(Module m, double x, double startY, double w, int mx, int my, int btn) {
-        SlateFontRenderer small = SlateFontRenderer.small();
+    private void handleDrawerClick(Module m, double x, double startY, double width, int mx, int my, int btn) {
         double y = startY;
+        SlateFontRenderer small = SlateFontRenderer.small();
         String bindTxt = (listeningModuleBind == m) ? "Listening..." : ("Bind: " + SlateInput.getBindName(m.getKeyCode()));
 
-        // 1. Drawer toolbar
-        if (SlateWidgets.inside(mx, my, x, y, w, SlateMetrics.TOOLBAR_H)) {
+        if (SlateWidgets.inside(mx, my, x, y, width, SlateMetrics.TOOLBAR_H)) {
             if (SlateWidgets.hitBind(mx, my, small, x, y, bindTxt)) {
                 if (btn == 1) m.setKeyCode(0);
                 else listeningModuleBind = m;
-            } else if (SlateWidgets.hitStar(mx, my, x, y, w)) {
+                return;
+            }
+            if (SlateWidgets.hitStar(mx, my, x, y, width)) {
                 m.toggleFavorite();
-            } else if (SlateWidgets.hitShield(mx, my, x, y, w)) {
-                if (m.hasLegitPreset()) {
-                    m.toggleLegitMode();
-                    showStatus(m.name + (m.isLegitMode() ? " -> Legit ON" : " -> Custom"));
-                }
-            } else if (SlateWidgets.hitInfo(mx, my, x, y, w)) {
+                return;
+            }
+            if (m.hasLegitPreset() && SlateWidgets.hitShield(mx, my, x, y, width)) {
+                m.toggleLegitMode();
+                showStatus(m.name + (m.isLegitMode() ? " -> Legit Mode" : " -> Custom"));
+                return;
+            }
+            if (SlateWidgets.hitInfo(mx, my, x, y, width)) {
                 docsModalModule = m;
+                return;
             }
             return;
         }
-        y += SlateMetrics.TOOLBAR_H + 2.0D;
+        y += SlateMetrics.TOOLBAR_H;
 
-        // 2. Settings
         List<Setting> sets = m.getSettings();
         for (int i = 0; i < sets.size(); i++) {
             Setting s = sets.get(i);
             if (s instanceof Setting.BoolSetting) {
-                if (SlateWidgets.hitToggleRow(mx, my, x, y, w)) {
+                if (SlateWidgets.hitToggleRow(mx, my, x, y, width)) {
                     ((Setting.BoolSetting) s).toggle();
                     return;
                 }
@@ -1433,16 +1464,17 @@ public class SlateClickGuiScreen extends GuiScreen {
 
             } else if (s instanceof Setting.NumberSetting) {
                 Setting.NumberSetting ns = (Setting.NumberSetting) s;
-                if (SlateWidgets.hitValue(mx, my, small, x, y, w, ns.formatValue())) {
-                    editingNumber = ns;
-                    numericEditBuffer = String.valueOf(ns.get());
+                if (SlateWidgets.hitValue(mx, my, small, x, y, width, ns.formatValue())) {
+                    typingNumber = ns;
+                    typingRange = null;
+                    numberEditBuffer = String.valueOf(ns.get());
                     return;
                 }
-                if (SlateWidgets.hitRail(mx, my, x, y, w)) {
+                if (SlateWidgets.hitRail(mx, my, x, y, width)) {
                     draggingSlider = ns;
                     draggingSliderX = x;
-                    draggingSliderW = w;
-                    float pct = SlateWidgets.pctFromMouse(mx, x, w);
+                    draggingSliderW = width;
+                    float pct = SlateWidgets.pctFromMouse(mx, x, width);
                     ns.set(ns.min + pct * (ns.max - ns.min));
                     return;
                 }
@@ -1450,17 +1482,18 @@ public class SlateClickGuiScreen extends GuiScreen {
 
             } else if (s instanceof Setting.RangeSetting) {
                 Setting.RangeSetting rs = (Setting.RangeSetting) s;
-                String valTxt = rs.formatNum(rs.getLow()) + " - " + rs.formatNum(rs.getHigh());
-                if (SlateWidgets.hitValue(mx, my, small, x, y, w, valTxt)) {
-                    editingRange = rs;
-                    numericEditBuffer = rs.formatNum(rs.getLow()) + "-" + rs.formatNum(rs.getHigh());
+                String rangeTxt = rs.formatNum(rs.getLow()) + " - " + rs.formatNum(rs.getHigh());
+                if (SlateWidgets.hitValue(mx, my, small, x, y, width, rangeTxt)) {
+                    typingRange = rs;
+                    typingNumber = null;
+                    numberEditBuffer = rs.formatNum(rs.getLow()) + "-" + rs.formatNum(rs.getHigh());
                     return;
                 }
-                if (SlateWidgets.inside(mx, my, x - 3.0D, y + 10.0D, w + 6.0D, 12.0D)) {
+                if (SlateWidgets.hitRail(mx, my, x, y + 1.0D, width)) {
                     draggingRange = rs;
                     draggingRangeX = x;
-                    draggingRangeW = w;
-                    float pct = SlateWidgets.dualPctFromMouse(mx, x, w);
+                    draggingRangeW = width;
+                    float pct = SlateWidgets.dualPctFromMouse(mx, x, width);
                     float lo = (float) ((rs.getLow() - rs.min) / Math.max(0.0001D, rs.max - rs.min));
                     float hi = (float) ((rs.getHigh() - rs.min) / Math.max(0.0001D, rs.max - rs.min));
                     draggingRangeHigh = !SlateWidgets.closerToLow(pct, lo, hi);
@@ -1471,41 +1504,17 @@ public class SlateClickGuiScreen extends GuiScreen {
                 }
                 y += SlateMetrics.DUAL_H;
 
-            } else if (s instanceof Setting.ColorSetting) {
-                Setting.ColorSetting cs = (Setting.ColorSetting) s;
-                if (SlateWidgets.inside(mx, my, x, y, w, SlateMetrics.COLOR_H)) {
-                    if (btn == 1) {
-                        cs.setChroma(!cs.isChroma());
-                        return;
-                    }
-                    if (SlateWidgets.hitSwatch(mx, my, x, y, w)) {
-                        cs.setPureWhite(!cs.isPureWhite());
-                        return;
-                    }
-                    draggingColorX = x;
-                    draggingColorW = w;
-                    if (SlateWidgets.hitOpacityBar(mx, my, x, y, w)) {
-                        draggingColorAlpha = cs;
-                        cs.setOpacity(Math.round(SlateWidgets.pctFromMouse(mx, x, w) * 100.0F));
-                    } else if (SlateWidgets.hitHueBar(mx, my, x, y, w)) {
-                        draggingColorHue = cs;
-                        cs.setHue(SlateWidgets.pctFromMouse(mx, x, w));
-                    }
-                    return;
-                }
-                y += SlateMetrics.COLOR_H;
-
             } else if (s instanceof Setting.ModeSetting) {
                 Setting.ModeSetting ms = (Setting.ModeSetting) s;
-                if (SlateWidgets.inside(mx, my, x, y, w, SlateMetrics.DROPDOWN_H)) {
+                if (SlateWidgets.inside(mx, my, x, y, width, SlateMetrics.DROPDOWN_H)) {
                     if (btn == 1) ms.cycle();
                     else ms.dropdownOpen = !ms.dropdownOpen;
                     return;
                 }
-                y += SlateMetrics.DROPDOWN_H + 1.0D;
+                y += SlateMetrics.DROPDOWN_H;
                 if (ms.dropdownOpen) {
                     for (int k = 0; k < ms.modes.size(); k++) {
-                        if (SlateWidgets.inside(mx, my, x, y, w, SlateMetrics.DROPDOWN_OPT_H)) {
+                        if (SlateWidgets.inside(mx, my, x, y, width, SlateMetrics.DROPDOWN_OPT_H)) {
                             ms.setIndex(k);
                             ms.dropdownOpen = false;
                             return;
@@ -1515,17 +1524,32 @@ public class SlateClickGuiScreen extends GuiScreen {
                     y += 2.0D;
                 }
 
-            } else if (s instanceof Setting.ItemListSetting) {
-                if (SlateWidgets.inside(mx, my, x, y, w, SlateMetrics.CARD_H)) {
-                    activeItemList = (Setting.ItemListSetting) s;
-                    itemListInput = "";
-                    itemListInputFocused = true;
+            } else if (s instanceof Setting.ColorSetting) {
+                Setting.ColorSetting cs = (Setting.ColorSetting) s;
+                if (SlateWidgets.inside(mx, my, x, y, width, SlateMetrics.COLOR_H)) {
+                    if (btn == 1) {
+                        cs.setChroma(!cs.isChroma());
+                        return;
+                    }
+                    if (SlateWidgets.hitSwatch(mx, my, x, y, width)) {
+                        cs.setPureWhite(!cs.isPureWhite());
+                        return;
+                    }
+                    draggingColorX = x;
+                    draggingColorW = width;
+                    if (SlateWidgets.hitOpacityBar(mx, my, x, y, width)) {
+                        draggingColorAlpha = cs;
+                        cs.setOpacity(Math.round(SlateWidgets.pctFromMouse(mx, x, width) * 100.0F));
+                    } else if (SlateWidgets.hitHueBar(mx, my, x, y, width)) {
+                        draggingColorHue = cs;
+                        cs.setHue(SlateWidgets.pctFromMouse(mx, x, width));
+                    }
                     return;
                 }
-                y += SlateMetrics.CARD_H + 2.0D;
+                y += SlateMetrics.COLOR_H;
 
             } else if (s instanceof Setting.KeybindSetting) {
-                if (SlateWidgets.inside(mx, my, x, y, w, SlateMetrics.TOGGLE_ROW_H)) {
+                if (SlateWidgets.inside(mx, my, x, y, width, SlateMetrics.TOGGLE_ROW_H)) {
                     Setting.KeybindSetting ks = (Setting.KeybindSetting) s;
                     if (btn == 1) ks.setKeyCode(0);
                     else listeningKeySetting = ks;
@@ -1534,39 +1558,44 @@ public class SlateClickGuiScreen extends GuiScreen {
                 y += SlateMetrics.TOGGLE_ROW_H;
 
             } else if (s instanceof Setting.TextSetting) {
-                if (SlateWidgets.inside(mx, my, x, y + 8.0D, w, 18.0D)) {
+                if (SlateWidgets.inside(mx, my, x, y, width, 26.0D)) {
                     focusedTextSetting = (Setting.TextSetting) s;
                     return;
                 }
                 y += 27.0D;
 
-            } else if (s instanceof Setting.ChecklistSetting) {
-                if (!(m instanceof PanicModule)) {
-                    y += SlateMetrics.TOGGLE_ROW_H;
+            } else if (s instanceof Setting.ItemListSetting) {
+                if (SlateWidgets.inside(mx, my, x, y, width, SlateMetrics.CARD_H)) {
+                    activeItemList = (Setting.ItemListSetting) s;
+                    itemListInput = "";
+                    itemListInputFocused = true;
+                    return;
                 }
+                y += SlateMetrics.CARD_H + 2.0D;
+
+            } else if (s instanceof Setting.ChecklistSetting) {
+                y += 2.0D;
             }
         }
 
-        // 3. Module-specific quick actions
         if (m instanceof LocalNickerModule) {
-            LocalNickerModule ln = (LocalNickerModule) m;
-            double half = (w - 3.0D) * 0.5D;
+            double half = (width - 4.0D) * 0.5D;
             if (SlateWidgets.inside(mx, my, x, y, half, SlateMetrics.PRESET_BTN_H)) {
-                ln.randomizeNick();
-                showStatus("Nick: " + ln.spoofedName.get());
+                ((LocalNickerModule) m).randomizeNick();
+                showStatus("Random local nick generated");
                 return;
             }
-            if (SlateWidgets.inside(mx, my, x + half + 3.0D, y, half, SlateMetrics.PRESET_BTN_H)) {
-                ln.resetAliases();
+            if (SlateWidgets.inside(mx, my, x + half + 4.0D, y, half, SlateMetrics.PRESET_BTN_H)) {
+                ((LocalNickerModule) m).clearAliases();
                 showStatus("Aliases cleared");
                 return;
             }
             y += SlateMetrics.PRESET_BTN_H + 3.0D;
         } else if (m instanceof PanicModule) {
             PanicModule pm = (PanicModule) m;
-            double qw = (w - 9.0D) / 4.0D;
+            double qw = (width - 6.0D) / 4.0D;
             for (int pIdx = 0; pIdx < 4; pIdx++) {
-                double bx = x + pIdx * (qw + 3.0D);
+                double bx = x + pIdx * (qw + 2.0D);
                 if (SlateWidgets.inside(mx, my, bx, y, qw, SlateMetrics.PRESET_BTN_H)) {
                     if (pIdx == 0) pm.applyPresetCombat();
                     else if (pIdx == 1) pm.applyPresetEsp();
@@ -1581,7 +1610,7 @@ public class SlateClickGuiScreen extends GuiScreen {
             for (int rIdx = 0; rIdx < reg.size(); rIdx++) {
                 Module target = reg.get(rIdx);
                 if (target == pm) continue;
-                if (SlateWidgets.inside(mx, my, x, y, w, SlateMetrics.CHECK_ROW_H)) {
+                if (SlateWidgets.inside(mx, my, x, y, width, SlateMetrics.CHECK_ROW_H)) {
                     pm.targetModules.toggle(target.id);
                     return;
                 }
@@ -1590,10 +1619,9 @@ public class SlateClickGuiScreen extends GuiScreen {
             y += 2.0D;
         }
 
-        // 4. Reset Defaults footer
-        if (SlateWidgets.inside(mx, my, x, y, w, SlateMetrics.FOOTER_H)) {
+        if (SlateWidgets.inside(mx, my, x, y, width, SlateMetrics.FOOTER_H)) {
             m.resetSettings();
-            showStatus(m.name + " reset");
+            showStatus(m.name + " reset to defaults");
         }
     }
 
@@ -1603,8 +1631,7 @@ public class SlateClickGuiScreen extends GuiScreen {
         for (int i = 0; i < profiles.size(); i++) {
             String name = profiles.get(i);
             if (SlateWidgets.inside(mx, my, wx, y, w.width, SlateMetrics.ROW_H)) {
-                if (!"Default".equalsIgnoreCase(name) && !name.equalsIgnoreCase(ProfileManager.get().getActiveProfile())
-                        && mx >= wx + w.width - 16.0D) {
+                if (!"Default".equalsIgnoreCase(name) && !name.equalsIgnoreCase(ProfileManager.get().getActiveProfile()) && mx >= wx + w.width - 16.0D) {
                     ProfileManager.get().deleteProfile(name);
                     showStatus("Deleted " + name);
                 } else {
@@ -1618,9 +1645,8 @@ public class SlateClickGuiScreen extends GuiScreen {
 
         double px = wx + SlateMetrics.PAD_X;
         double pw = w.width - SlateMetrics.PAD_X * 2.0D;
-        y += 4.0D;
-
-        double addW = 22.0D;
+        y += 5.0D;
+        double addW = 24.0D;
         if (SlateWidgets.inside(mx, my, px, y, pw - addW - 3.0D, 15.0D)) {
             creatingProfileFocused = true;
             return;
@@ -1641,27 +1667,28 @@ public class SlateClickGuiScreen extends GuiScreen {
             else listeningProfileCycleKey = true;
             return;
         }
-        y += 17.0D;
+        y += 18.0D;
 
         if (SlateWidgets.inside(mx, my, px, y, pw, 15.0D)) {
             boolean next = !SlateClient.get().isAnyLegitModeActive();
             SlateClient.get().setAllLegitMode(next);
-            showStatus(next ? "All Legit Presets ON" : "Custom settings restored");
+            showStatus(next ? "Legit presets applied" : "Custom settings restored");
             return;
         }
-        y += 18.0D;
+        y += 19.0D;
 
-        double half = (pw - 3.0D) * 0.5D;
+        double half = (pw - 4.0D) * 0.5D;
         if (SlateWidgets.inside(mx, my, px, y, half, 15.0D)) {
             try {
                 String code = ProfileManager.get().exportActiveToBase64();
                 Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(code), null);
-                showStatus("Profile copied");
+                showStatus("Profile copied to clipboard");
             } catch (Throwable ignored) {}
-        } else if (SlateWidgets.inside(mx, my, px + half + 3.0D, y, half, 15.0D)) {
+        } else if (SlateWidgets.inside(mx, my, px + half + 4.0D, y, half, 15.0D)) {
             try {
                 String clip = (String) Toolkit.getDefaultToolkit().getSystemClipboard().getData(DataFlavor.stringFlavor);
-                showStatus(ProfileManager.get().importFromBase64(clip) ? "Profile imported" : "Invalid clipboard");
+                if (ProfileManager.get().importFromBase64(clip)) showStatus("Profile imported");
+                else showStatus("Invalid clipboard profile");
             } catch (Throwable ignored) {}
         }
     }
@@ -1672,9 +1699,9 @@ public class SlateClickGuiScreen extends GuiScreen {
         double y = startY + 4.0D;
 
         if (SlateWidgets.inside(mx, my, px, y, pw, 15.0D)) { macroInputField = 1; return; }
-        y += 17.0D;
+        y += 18.0D;
         if (SlateWidgets.inside(mx, my, px, y, pw, 15.0D)) { macroInputField = 2; return; }
-        y += 17.0D;
+        y += 18.0D;
 
         double createW = 34.0D;
         if (SlateWidgets.inside(mx, my, px, y, pw - createW - 3.0D, 15.0D)) { macroInputField = 3; return; }
@@ -1682,13 +1709,13 @@ public class SlateClickGuiScreen extends GuiScreen {
             createPendingMacro();
             return;
         }
-        y += 23.0D;
+        y += 20.0D;
 
         List<MacroManager.MacroEntry> macros = MacroManager.get().getMacros();
         for (int i = 0; i < macros.size(); i++) {
             MacroManager.MacroEntry me = macros.get(i);
             if (SlateWidgets.inside(mx, my, wx, y, w.width, 16.0D)) {
-                if (mx >= px + pw - 12.0D) {
+                if (mx >= px + pw - 10.0D) {
                     MacroManager.get().removeMacro(i);
                     showStatus("Macro removed");
                 } else if (mx >= px + pw - 42.0D) {
@@ -1700,6 +1727,7 @@ public class SlateClickGuiScreen extends GuiScreen {
                     }
                 } else {
                     MacroManager.get().toggleMacro(i);
+                    showStatus(me.label + (me.enabled ? " ON" : " OFF"));
                 }
                 return;
             }
@@ -1707,21 +1735,40 @@ public class SlateClickGuiScreen extends GuiScreen {
         }
     }
 
-    private void handleUiThemeClick(SlateWindow w, double wx, double startY, int mx, int my) {
+    private void createPendingMacro() {
+        String msg = macroMsgInput.trim();
+        if (msg.isEmpty()) return;
+        String lbl = macroLabelInput.trim().isEmpty() ? msg : macroLabelInput.trim();
+        int cd = 1000;
+        try {
+            cd = Integer.parseInt(macroCooldownInput.trim());
+        } catch (Throwable ignored) {}
+        MacroManager.get().addMacro(lbl, msg, 0, cd);
+        macroLabelInput = "";
+        macroMsgInput = "";
+        macroInputField = 0;
+        showStatus("Macro created");
+    }
+
+    private void handleUiThemeClick(SlateWindow w, double wx, double startY, int mx, int my, int btn) {
         SlateClient c = SlateClient.get();
         double px = wx + SlateMetrics.PAD_X;
         double pw = w.width - SlateMetrics.PAD_X * 2.0D;
         double y = startY + 3.0D;
 
-        if (SlateWidgets.inside(mx, my, px, y, pw, 16.0D)) {
-            accentPresetIndex = (accentPresetIndex + 1) % 2;
-            c.chromaActiveAccent = false;
-            syncThemeAccent();
+        if (SlateWidgets.inside(mx, my, px, y, pw, SlateMetrics.TOGGLE_ROW_H)) {
+            cycleGuiScale(btn == 1 ? -1 : 1);
             return;
         }
-        y += 16.0D;
-        if (SlateWidgets.inside(mx, my, px, y, pw, 16.0D)) { listeningMenuKey = true; return; }
-        y += 16.0D;
+        y += SlateMetrics.TOGGLE_ROW_H;
+        if (SlateWidgets.inside(mx, my, px, y, pw, SlateMetrics.TOGGLE_ROW_H)) {
+            accentPresetIndex = (accentPresetIndex + 1) % 2;
+            c.chromaActiveAccent = false;
+            return;
+        }
+        y += SlateMetrics.TOGGLE_ROW_H;
+        if (SlateWidgets.inside(mx, my, px, y, pw, SlateMetrics.TOGGLE_ROW_H)) { listeningMenuKey = true; return; }
+        y += SlateMetrics.TOGGLE_ROW_H;
         if (SlateWidgets.inside(mx, my, px, y, pw, SlateMetrics.TOGGLE_ROW_H)) { c.menuDoubleTap = !c.menuDoubleTap; return; }
         y += SlateMetrics.TOGGLE_ROW_H;
         if (SlateWidgets.inside(mx, my, px, y, pw, SlateMetrics.TOGGLE_ROW_H)) {
@@ -1734,98 +1781,11 @@ public class SlateClickGuiScreen extends GuiScreen {
         y += SlateMetrics.TOGGLE_ROW_H;
         if (SlateWidgets.inside(mx, my, px, y, pw, SlateMetrics.TOGGLE_ROW_H)) { c.showTooltips = !c.showTooltips; return; }
         y += SlateMetrics.TOGGLE_ROW_H;
-        if (SlateWidgets.inside(mx, my, px, y, pw, 16.0D)) { c.animationSpeedMode = (c.animationSpeedMode + 1) % 3; return; }
-        y += 16.0D;
+        if (SlateWidgets.inside(mx, my, px, y, pw, SlateMetrics.TOGGLE_ROW_H)) { c.animationSpeedMode = (c.animationSpeedMode + 1) % 3; return; }
+        y += SlateMetrics.TOGGLE_ROW_H;
         if (SlateWidgets.inside(mx, my, px, y, pw, SlateMetrics.TOGGLE_ROW_H)) { c.rememberWindowPositions = !c.rememberWindowPositions; return; }
         y += SlateMetrics.TOGGLE_ROW_H + 3.0D;
         if (SlateWidgets.inside(mx, my, px, y, pw, 15.0D)) { sortAllWindows(); }
-    }
-
-    private void handleItemListModalClick(int mx, int my) {
-        List<String> items = activeItemList.getItems();
-        int showCount = Math.min(9, items.size());
-        double mw = SlateMetrics.MODAL_W;
-        double mh = SlateMetrics.HEADER_H + 30.0D + Math.max(1, showCount) * SlateMetrics.MODAL_ROW_H + 6.0D;
-        double px = SlateWidgets.snap((this.width - mw) * 0.5D);
-        double py = SlateWidgets.snap((this.height - mh) * 0.5D);
-
-        if (!SlateWidgets.inside(mx, my, px, py, mw, mh) || SlateWidgets.hitClose(mx, my, px, py, mw)) {
-            activeItemList = null;
-            itemListInputFocused = false;
-            return;
-        }
-
-        double iy = py + SlateMetrics.HEADER_H + 6.0D;
-        double inW = mw - SlateMetrics.PAD_X * 2.0D - 19.0D;
-        if (SlateWidgets.inside(mx, my, px + SlateMetrics.PAD_X, iy, inW, 16.0D)) {
-            itemListInputFocused = true;
-            return;
-        }
-        double plusX = px + mw - SlateMetrics.PAD_X - 16.0D;
-        if (SlateWidgets.inside(mx, my, plusX, iy, 16.0D, 16.0D)) {
-            if (!itemListInput.trim().isEmpty()) {
-                activeItemList.addItem(itemListInput.trim());
-                itemListInput = "";
-            }
-            return;
-        }
-
-        double ry = iy + 22.0D;
-        for (int i = 0; i < showCount; i++) {
-            if (SlateWidgets.inside(mx, my, px + mw - 18.0D, ry, 14.0D, SlateMetrics.MODAL_ROW_H)) {
-                activeItemList.removeItem(items.get(i));
-                return;
-            }
-            ry += SlateMetrics.MODAL_ROW_H;
-        }
-    }
-
-    private void expandModuleExclusive(Module target) {
-        boolean next = !target.expanded;
-        List<Module> siblings = SlateClient.get().getModulesByCategory(target.category);
-        for (int i = 0; i < siblings.size(); i++) {
-            siblings.get(i).expanded = false;
-        }
-        target.expanded = next;
-        // Release text focus if collapsing a drawer
-        if (!next) {
-            focusedTextSetting = null;
-            editingNumber = null;
-            editingRange = null;
-        }
-    }
-
-    private void createPendingMacro() {
-        String msg = macroMsgInput.trim();
-        if (msg.isEmpty()) return;
-        String lbl = macroLabelInput.trim().isEmpty() ? msg : macroLabelInput.trim();
-        int cd = 1000;
-        try { cd = Integer.parseInt(macroCooldownInput.trim()); } catch (Throwable ignored) {}
-        MacroManager.get().addMacro(lbl, msg, 0, cd);
-        macroLabelInput = "";
-        macroMsgInput = "";
-        macroInputField = 0;
-        showStatus("Macro created");
-    }
-
-    private void commitNumericEdit() {
-        if (editingNumber != null) {
-            try {
-                editingNumber.set(Double.parseDouble(numericEditBuffer.trim()));
-            } catch (Throwable ignored) {}
-            editingNumber = null;
-            numericEditBuffer = "";
-        } else if (editingRange != null) {
-            try {
-                String[] parts = numericEditBuffer.trim().split("[-,\\s]+");
-                if (parts.length >= 2) {
-                    editingRange.setLow(Double.parseDouble(parts[0]));
-                    editingRange.setHigh(Double.parseDouble(parts[1]));
-                }
-            } catch (Throwable ignored) {}
-            editingRange = null;
-            numericEditBuffer = "";
-        }
     }
 
     @Override
@@ -1841,9 +1801,11 @@ public class SlateClickGuiScreen extends GuiScreen {
     public void handleMouseInput() throws IOException {
         super.handleMouseInput();
         int wheel = Mouse.getEventDWheel();
-        if (wheel != 0 && activeItemList == null && docsModalModule == null) {
-            int mx = Mouse.getEventX() * this.width / Math.max(1, this.mc.displayWidth);
-            int my = this.height - Mouse.getEventY() * this.height / Math.max(1, this.mc.displayHeight) - 1;
+        if (wheel != 0 && activeItemList == null) {
+            int rawMx = Mouse.getEventX() * this.width / Math.max(1, this.mc.displayWidth);
+            int rawMy = this.height - Mouse.getEventY() * this.height / Math.max(1, this.mc.displayHeight) - 1;
+            int mx = toUiX(rawMx);
+            int my = toUiY(rawMy);
             for (int i = WINDOWS.size() - 1; i >= 0; i--) {
                 SlateWindow w = WINDOWS.get(i);
                 if (w.open && SlateWidgets.inside(mx, my, w.x, w.y, w.width, w.lastRenderedHeight)) {
@@ -1855,7 +1817,29 @@ public class SlateClickGuiScreen extends GuiScreen {
         }
     }
 
-    // ------------------------------------------------------------- keyboard
+    private void commitNumberEdit() {
+        if (typingNumber != null) {
+            try {
+                typingNumber.set(Double.parseDouble(numberEditBuffer.trim()));
+            } catch (Throwable ignored) {}
+            typingNumber = null;
+        }
+        if (typingRange != null) {
+            try {
+                String[] parts = numberEditBuffer.trim().split("[-,\\s]+");
+                if (parts.length >= 2) {
+                    typingRange.setLow(Double.parseDouble(parts[0]));
+                    typingRange.setHigh(Double.parseDouble(parts[1]));
+                } else if (parts.length == 1 && !parts[0].isEmpty()) {
+                    double v = Double.parseDouble(parts[0]);
+                    typingRange.setLow(v);
+                    typingRange.setHigh(v);
+                }
+            } catch (Throwable ignored) {}
+            typingRange = null;
+        }
+        numberEditBuffer = "";
+    }
 
     @Override
     protected void keyTyped(char typedChar, int keyCode) throws IOException {
@@ -1890,16 +1874,16 @@ public class SlateClickGuiScreen extends GuiScreen {
         }
 
         if (keyCode == Keyboard.KEY_ESCAPE) {
-            if (editingNumber != null || editingRange != null) {
-                editingNumber = null;
-                editingRange = null;
-                numericEditBuffer = "";
+            if (typingNumber != null || typingRange != null) {
+                typingNumber = null;
+                typingRange = null;
+                numberEditBuffer = "";
             } else if (activeItemList != null) {
                 activeItemList = null;
                 itemListInputFocused = false;
             } else if (docsModalModule != null) {
                 docsModalModule = null;
-            } else if (searchFocused && !searchQuery.isEmpty()) {
+            } else if (!searchQuery.isEmpty() && searchFocused) {
                 searchQuery = "";
             } else if (searchFocused || focusedTextSetting != null || creatingProfileFocused || macroInputField != 0) {
                 searchFocused = false;
@@ -1912,29 +1896,29 @@ public class SlateClickGuiScreen extends GuiScreen {
             return;
         }
 
-        if (editingNumber != null || editingRange != null) {
+        if (typingNumber != null || typingRange != null) {
             if (keyCode == Keyboard.KEY_RETURN) {
-                commitNumericEdit();
+                commitNumberEdit();
             } else {
-                numericEditBuffer = applyTextEdit(numericEditBuffer, typedChar, keyCode, 16);
+                numberEditBuffer = applyTextEdit(numberEditBuffer, typedChar, keyCode, 16);
             }
             return;
         }
 
         if (macroInputField != 0) {
-            if (keyCode == Keyboard.KEY_RETURN) {
+            if (keyCode == Keyboard.KEY_RETURN && !macroMsgInput.trim().isEmpty()) {
                 createPendingMacro();
                 return;
             }
             if (macroInputField == 1) macroLabelInput = applyTextEdit(macroLabelInput, typedChar, keyCode, 18);
             else if (macroInputField == 2) macroMsgInput = applyTextEdit(macroMsgInput, typedChar, keyCode, 64);
-            else if (macroInputField == 3) macroCooldownInput = applyTextEdit(macroCooldownInput, typedChar, keyCode, 5);
+            else if (macroInputField == 3) macroCooldownInput = applyTextEdit(macroCooldownInput, typedChar, keyCode, 6);
             return;
         }
 
         if (activeItemList != null && itemListInputFocused) {
             if (keyCode == Keyboard.KEY_RETURN && !itemListInput.trim().isEmpty()) {
-                activeItemList.addItem(itemListInput.trim());
+                activeItemList.addItem(itemListInput);
                 itemListInput = "";
             } else {
                 itemListInput = applyTextEdit(itemListInput, typedChar, keyCode, 28);
@@ -1944,11 +1928,11 @@ public class SlateClickGuiScreen extends GuiScreen {
 
         if (searchFocused) {
             if (keyCode == Keyboard.KEY_RETURN && !searchQuery.trim().isEmpty()) {
-                List<Module> hits = findSearchMatches(searchQuery.trim().toLowerCase());
-                if (!hits.isEmpty()) hits.get(0).toggle();
-                return;
+                List<Module> matches = findSearchMatches(searchQuery.trim().toLowerCase());
+                if (!matches.isEmpty()) matches.get(0).toggle();
+            } else {
+                searchQuery = applyTextEdit(searchQuery, typedChar, keyCode, 32);
             }
-            searchQuery = applyTextEdit(searchQuery, typedChar, keyCode, 32);
             return;
         }
 
