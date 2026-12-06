@@ -7,7 +7,13 @@ import org.lwjgl.opengl.GL11;
 
 import java.awt.Color;
 
+/**
+ * Low-level 2D OpenGL rendering primitives for Slate UI v2.
+ * Includes an intersecting scissor stack so animated drawers clip cleanly inside scrolled panels.
+ */
 public class SlateRender2D {
+    private static final int[][] SCISSOR_STACK = new int[16][4];
+    private static int scissorDepth = 0;
 
     public static void setColor(int argb) {
         float a = ((argb >>> 24) & 0xFF) / 255.0F;
@@ -69,7 +75,7 @@ public class SlateRender2D {
         GlStateManager.disableCull();
         GlStateManager.tryBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, 1, 0);
         GL11.glEnable(GL11.GL_LINE_SMOOTH);
-        GL11.glLineWidth(lineWidth);
+        GL11.glLineWidth(Math.max(1.0F, lineWidth * 2.0F));
         setColor(argb);
 
         GL11.glBegin(GL11.GL_LINE_LOOP);
@@ -106,40 +112,7 @@ public class SlateRender2D {
     }
 
     /**
-     * Soft radial glow that smoothly follows beneath the mouse pointer inside ClickGUI.
-     */
-    public static void drawCursorGlow(double cx, double cy, double radius, int rgb, float maxAlpha) {
-        if (radius <= 1.0D || maxAlpha <= 0.01F) return;
-        float r = ((rgb >> 16) & 0xFF) / 255.0F;
-        float g = ((rgb >> 8) & 0xFF) / 255.0F;
-        float b = (rgb & 0xFF) / 255.0F;
-
-        GlStateManager.disableTexture2D();
-        GlStateManager.enableBlend();
-        GlStateManager.disableCull();
-        GlStateManager.shadeModel(GL11.GL_SMOOTH);
-        GlStateManager.tryBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE, 1, 0);
-
-        int segments = 32;
-        GL11.glBegin(GL11.GL_TRIANGLE_FAN);
-        GL11.glColor4f(r, g, b, maxAlpha);
-        GL11.glVertex2d(cx, cy);
-        GL11.glColor4f(r, g, b, 0.0F);
-        for (int i = 0; i <= segments; i++) {
-            double a = (Math.PI * 2.0D * i) / segments;
-            GL11.glVertex2d(cx + Math.cos(a) * radius, cy + Math.sin(a) * radius);
-        }
-        GL11.glEnd();
-
-        GlStateManager.tryBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, 1, 0);
-        GlStateManager.shadeModel(GL11.GL_FLAT);
-        GlStateManager.enableCull();
-        GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
-        GlStateManager.enableTexture2D();
-    }
-
-    /**
-     * Inward-pointing right triangle (>) for the left thumb of a dual-range slider.
+     * Inward-pointing right triangle (>) for the low thumb of a dual-range slider.
      */
     public static void drawTriangleRight(double tipX, double centerY, double width, double height, int argb) {
         if (((argb >>> 24) & 0xFF) <= 1) return;
@@ -160,7 +133,7 @@ public class SlateRender2D {
     }
 
     /**
-     * Inward-pointing left triangle (<) for the right thumb of a dual-range slider.
+     * Inward-pointing left triangle (<) for the high thumb of a dual-range slider.
      */
     public static void drawTriangleLeft(double tipX, double centerY, double width, double height, int argb) {
         if (((argb >>> 24) & 0xFF) <= 1) return;
@@ -181,57 +154,7 @@ public class SlateRender2D {
     }
 
     /**
-     * Vape-style dual-range slider: ------>------<---
-     * lowPct & highPct are normalized in [0.0, 1.0].
-     */
-    public static void drawDualRangeSlider(double x, double centerY, double w, double lowPct, double highPct, int accentRgb, float alpha) {
-        double lo = Math.max(0.0D, Math.min(1.0D, lowPct));
-        double hi = Math.max(lo, Math.min(1.0D, highPct));
-
-        double pad = 4.0D;
-        double innerX = x + pad;
-        double innerW = Math.max(4.0D, w - pad * 2.0D);
-        double loX = innerX + innerW * lo;
-        double hiX = innerX + innerW * hi;
-
-        // Background track
-        drawRoundedRect(x, centerY - 1.25D, w, 2.5D, 1.25D, SlateTheme.withAlpha(SlateTheme.BG_CONTROL, alpha));
-        // Highlighted span between thumbs
-        if (hiX > loX + 0.5D) {
-            drawRect(loX, centerY - 1.25D, hiX - loX, 2.5D, SlateTheme.withAlpha(accentRgb, alpha));
-        }
-
-        int thumbCol = SlateTheme.withAlpha(accentRgb, alpha);
-        drawTriangleRight(loX, centerY, 4.2D, 7.2D, thumbCol);
-        drawTriangleLeft(hiX, centerY, 4.2D, 7.2D, thumbCol);
-    }
-
-    /**
-     * Inline horizontal dashed/segmented rainbow hue slider (replaces popup color pickers).
-     */
-    public static void drawRainbowHueSlider(double x, double centerY, double w, double barH,
-                                            float selectedHue, boolean isWhite, boolean isChroma, float alpha) {
-        int dashes = 18;
-        double gap = 1.2D;
-        double segW = Math.max(1.5D, (w - gap * (dashes - 1)) / dashes);
-
-        for (int i = 0; i < dashes; i++) {
-            float hue = i / (float) dashes;
-            int rgb = Color.HSBtoRGB(hue, 0.85F, 0.96F) & 0xFFFFFF;
-            double sx = x + i * (segW + gap);
-            drawRoundedRect(sx, centerY - barH * 0.5D, segW, barH, 1.0D, SlateTheme.withAlpha(rgb, 0.92F * alpha));
-        }
-
-        // Thumb knob
-        float knobPos = isChroma ? (((System.currentTimeMillis() % 4000L) / 4000.0F)) : Math.max(0.0F, Math.min(1.0F, selectedHue));
-        double kx = x + knobPos * w;
-        int fillRgb = isWhite ? 0xFFFFFF : (Color.HSBtoRGB(knobPos, 0.85F, 0.98F) & 0xFFFFFF);
-        drawCircle(kx, centerY, 4.0D, SlateTheme.withAlpha(0xF0F2F6, alpha));
-        drawCircle(kx, centerY, 2.6D, SlateTheme.withAlpha(fillRgb, alpha));
-    }
-
-    /**
-     * Minimal 5-point favorite star icon for pinning modules.
+     * 5-point favorite star icon used inside the drawer toolbar.
      */
     public static void drawStarIcon(double cx, double cy, double outerR, boolean filled, int argb) {
         if (((argb >>> 24) & 0xFF) <= 1) return;
@@ -253,7 +176,7 @@ public class SlateRender2D {
             GL11.glEnd();
         } else {
             GL11.glEnable(GL11.GL_LINE_SMOOTH);
-            GL11.glLineWidth(1.0F);
+            GL11.glLineWidth(1.1F);
             GL11.glBegin(GL11.GL_LINE_LOOP);
             for (int i = 0; i < 10; i++) {
                 double r = (i % 2 == 0) ? outerR : innerR;
@@ -282,7 +205,8 @@ public class SlateRender2D {
         GlStateManager.tryBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, 1, 0);
         setColor(argb);
 
-        GL11.glLineWidth(1.1F);
+        GL11.glEnable(GL11.GL_LINE_SMOOTH);
+        GL11.glLineWidth(1.15F);
         GL11.glBegin(filled ? GL11.GL_POLYGON : GL11.GL_LINE_LOOP);
         GL11.glVertex2d(cx, cy - hh);
         GL11.glVertex2d(cx + hw, cy - hh * 0.55D);
@@ -291,32 +215,49 @@ public class SlateRender2D {
         GL11.glVertex2d(cx - hw * 0.82D, cy + hh * 0.35D);
         GL11.glVertex2d(cx - hw, cy - hh * 0.55D);
         GL11.glEnd();
+        GL11.glDisable(GL11.GL_LINE_SMOOTH);
 
         GlStateManager.enableCull();
         GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
         GlStateManager.enableTexture2D();
     }
 
-    /**
-     * Frosted graphite glass card: soft elevation shadow + translucent matte charcoal fill + subtle top glass sheen.
-     */
+    // Legacy compatibility wrappers (kept so external HUD/module callers stay compiling)
+    public static void drawCursorGlow(double cx, double cy, double radius, int rgb, float maxAlpha) {
+        // Intentionally disabled in UI v2 flat aesthetic
+    }
+
     public static void drawFrostedWindowPanel(double x, double y, double w, double h, double radius, float progress, float alpha) {
-        drawElevationShadow(x, y, w, h, radius, progress, alpha);
-        drawRoundedRect(x, y, w, h, radius, SlateTheme.withAlpha(SlateTheme.BG_WINDOW, 0.84F * alpha));
-        drawRoundedRect(x + 1, y + 1, w - 2, Math.min(24.0D, h - 2), Math.max(2.0D, radius - 1.0D),
-                SlateTheme.withAlpha(0xFFFFFF, 0.045F * alpha));
+        drawRoundedRect(x, y, w, h, radius, SlateTheme.withAlpha(SlateTheme.BG_WINDOW, alpha));
     }
 
     public static void drawElevationShadow(double x, double y, double w, double h, double radius, float progress, float alphaScale) {
-        if (progress <= 0.02F || alphaScale <= 0.02F) return;
-        double spread = 4.0D + 10.0D * progress;
-        float maxAlpha = 0.34F * progress * alphaScale;
-        int layers = 4;
-        for (int i = layers; i >= 1; i--) {
-            double pad = (spread * i) / layers;
-            float layerAlpha = (maxAlpha / (layers * 0.85F)) * (1.0F - (i - 1) / (float) (layers + 1));
-            drawRoundedRect(x - pad, y - pad * 0.45D, w + pad * 2.0D, h + pad * 1.75D, radius + pad * 0.35D,
-                    SlateTheme.withAlpha(0x050608, layerAlpha));
+        // Intentionally disabled in UI v2 flat aesthetic
+    }
+
+    public static void drawDualRangeSlider(double x, double centerY, double w, double lowPct, double highPct, int accentRgb, float alpha) {
+        double lo = Math.max(0.0D, Math.min(1.0D, lowPct));
+        double hi = Math.max(lo, Math.min(1.0D, highPct));
+        double pad = 4.0D;
+        double innerX = x + pad;
+        double innerW = Math.max(4.0D, w - pad * 2.0D);
+        double loX = innerX + innerW * lo;
+        double hiX = innerX + innerW * hi;
+        drawRoundedRect(x, centerY - 1.0D, w, 2.0D, 1.0D, SlateTheme.withAlpha(SlateTheme.BG_CONTROL, alpha));
+        if (hiX > loX + 0.5D) drawRect(loX, centerY - 1.0D, hiX - loX, 2.0D, SlateTheme.withAlpha(accentRgb, alpha));
+        int thumbCol = SlateTheme.withAlpha(SlateTheme.TEXT_PRIMARY, alpha);
+        drawTriangleRight(loX, centerY, 4.0D, 6.0D, thumbCol);
+        drawTriangleLeft(hiX, centerY, 4.0D, 6.0D, thumbCol);
+    }
+
+    public static void drawRainbowHueSlider(double x, double centerY, double w, double barH,
+                                            float selectedHue, boolean isWhite, boolean isChroma, float alpha) {
+        int dashes = SlateMetrics.HUE_SEGMENTS;
+        double gap = SlateMetrics.HUE_GAP;
+        double segW = Math.max(1.0D, (w - gap * (dashes - 1)) / dashes);
+        for (int i = 0; i < dashes; i++) {
+            int rgb = Color.HSBtoRGB(i / (float) dashes, 0.72F, 0.95F) & 0xFFFFFF;
+            drawRoundedRect(x + i * (segW + gap), centerY - barH * 0.5D, segW, barH, 0.5D, SlateTheme.withAlpha(rgb, 0.95F * alpha));
         }
     }
 
@@ -334,18 +275,62 @@ public class SlateRender2D {
         }
     }
 
+    /**
+     * Pushes an intersected hardware scissor rectangle onto the stack.
+     * Allows nested clipping (e.g. an animating drawer inside a scrollable category panel).
+     */
     public static void enableScissor(Minecraft mc, double x, double y, double w, double h) {
+        if (mc == null) return;
         ScaledResolution sr = new ScaledResolution(mc);
-        int sf = sr.getScaleFactor();
+        int sf = Math.max(1, sr.getScaleFactor());
         int sx = Math.max(0, (int) Math.floor(x * sf));
         int sw = Math.max(0, (int) Math.ceil(w * sf));
         int sh = Math.max(0, (int) Math.ceil(h * sf));
         int sy = Math.max(0, mc.displayHeight - (int) Math.ceil((y + h) * sf));
+
+        if (scissorDepth > 0) {
+            int[] parent = SCISSOR_STACK[scissorDepth - 1];
+            int x1 = Math.max(sx, parent[0]);
+            int y1 = Math.max(sy, parent[1]);
+            int x2 = Math.min(sx + sw, parent[0] + parent[2]);
+            int y2 = Math.min(sy + sh, parent[1] + parent[3]);
+            sx = x1;
+            sy = y1;
+            sw = Math.max(0, x2 - x1);
+            sh = Math.max(0, y2 - y1);
+        }
+
+        if (scissorDepth < SCISSOR_STACK.length) {
+            SCISSOR_STACK[scissorDepth][0] = sx;
+            SCISSOR_STACK[scissorDepth][1] = sy;
+            SCISSOR_STACK[scissorDepth][2] = sw;
+            SCISSOR_STACK[scissorDepth][3] = sh;
+            scissorDepth++;
+        }
+
         GL11.glEnable(GL11.GL_SCISSOR_TEST);
         GL11.glScissor(sx, sy, sw, sh);
     }
 
+    /**
+     * Pops the current scissor rectangle and restores the parent region if nested.
+     */
     public static void disableScissor() {
+        if (scissorDepth > 0) {
+            scissorDepth--;
+        }
+        if (scissorDepth > 0) {
+            int[] parent = SCISSOR_STACK[scissorDepth - 1];
+            GL11.glEnable(GL11.GL_SCISSOR_TEST);
+            GL11.glScissor(parent[0], parent[1], parent[2], parent[3]);
+        } else {
+            GL11.glDisable(GL11.GL_SCISSOR_TEST);
+        }
+    }
+
+    /** Clears any lingering scissor state safely at frame boundaries. */
+    public static void resetScissor() {
+        scissorDepth = 0;
         GL11.glDisable(GL11.GL_SCISSOR_TEST);
     }
 
