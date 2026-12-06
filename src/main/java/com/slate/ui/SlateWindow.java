@@ -2,9 +2,6 @@ package com.slate.ui;
 
 import com.slate.core.Category;
 
-/**
- * Floating ClickGUI window model powered by SlateMotion.Tween (short ease-out, zero overshoot).
- */
 public class SlateWindow {
     public enum Kind {
         MASTER_HUB,
@@ -24,7 +21,7 @@ public class SlateWindow {
     public float y;
     public float width;
     public float maxHeight;
-    public float lastRenderedHeight = 120.0F;
+    public float lastRenderedHeight = 140.0F;
 
     public boolean open;
     public boolean manuallyPositioned = false;
@@ -35,8 +32,7 @@ public class SlateWindow {
     public final SlateMotion.Tween xT;
     public final SlateMotion.Tween yT;
 
-    public SlateWindow(String id, String title, Kind kind, Category category,
-                       float x, float y, float width, float maxHeight, boolean open) {
+    public SlateWindow(String id, String title, Kind kind, Category category, float x, float y, float width, float maxHeight, boolean open) {
         this.id = id;
         this.title = title;
         this.kind = kind;
@@ -69,11 +65,11 @@ public class SlateWindow {
     }
 
     public void clampToScreen(int screenW, int screenH) {
-        if (x < 4.0F) x = 4.0F;
-        if (y < 4.0F) y = 4.0F;
-        if (x + width > screenW - 4.0F) x = Math.max(4.0F, screenW - width - 4.0F);
-        if (y + SlateMetrics.HEADER_H + 8.0F > screenH - 4.0F) {
-            y = Math.max(4.0F, screenH - SlateMetrics.HEADER_H - 12.0F);
-        }
+        if (x < 6.0F) x = 6.0F;
+        if (y < 6.0F) y = 6.0F;
+        if (x + width > screenW - 6.0F) x = Math.max(6.0F, screenW - width - 6.0F);
+        if (y + 30.0F > screenH - 6.0F) y = Math.max(6.0F, screenH - 36.0F);
+        xT.snap(x);
+        yT.snap(y);
     }
 }
