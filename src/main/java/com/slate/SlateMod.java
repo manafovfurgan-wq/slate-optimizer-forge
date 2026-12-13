@@ -22,6 +22,7 @@ import com.slate.module.hud.ParodyHudModule;
 import com.slate.module.movement.GodPlaceModule;
 import com.slate.module.movement.InvWalkModule;
 import com.slate.module.movement.NoJumpDelayModule;
+import com.slate.module.movement.ToggleSprintModule;
 import com.slate.module.utility.LocalNickerModule;
 import com.slate.module.utility.PanicModule;
 import com.slate.module.utility.ReachModule;
@@ -71,6 +72,7 @@ public class SlateMod {
         client.registerModule(new InvWalkModule());
         client.registerModule(new GodPlaceModule());
         client.registerModule(new NoJumpDelayModule());
+        client.registerModule(new ToggleSprintModule());
 
         // ESP
         client.registerModule(new Esp2DModule());
