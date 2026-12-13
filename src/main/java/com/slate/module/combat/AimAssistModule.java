@@ -100,6 +100,10 @@ public class AimAssistModule extends Module {
 
     private long lastFrameNanos = 0L;
 
+    // Leftover rotation smaller than one sensitivity step, carried into the next frame so slow tracking never rounds to zero.
+    private float yawCarry = 0.0F;
+    private float pitchCarry = 0.0F;
+
     public AimAssistModule() {
         super("aim_assist", "AimAssist", Category.COMBAT,
                 "Smooth sensitivity-quantized (GCD) aim assistance that respects your exact Minecraft mouse sensitivity.\n\n" +
@@ -123,20 +127,59 @@ public class AimAssistModule extends Module {
     }
 
     @Override
+    public void onDisable() {
+        resetCarry();
+    }
+
+    private void resetCarry() {
+        yawCarry = 0.0F;
+        pitchCarry = 0.0F;
+    }
+
+    /** Applies a step on the sensitivity grid and remembers what was left over. */
+    private float stepWithCarry(Minecraft mc, float raw, boolean yawAxis) {
+        float carry = yawAxis ? yawCarry : pitchCarry;
+        if (carry != 0.0F && Math.signum(carry) != Math.signum(raw)) carry = 0.0F;
+
+        float total = raw + carry;
+        float applied = SlateCombatUtil.applyGcd(mc, total);
+        float left = total - applied;
+
+        float gcd = SlateCombatUtil.getGcdStep(mc);
+        if (gcd > 0.0F) left = Math.max(-gcd, Math.min(gcd, left));
+
+        if (yawAxis) yawCarry = left;
+        else pitchCarry = left;
+        return applied;
+    }
+
+    @Override
     public void onRender3D(Minecraft mc, float partialTicks) {
         long now = System.nanoTime();
         float dt = (lastFrameNanos == 0L) ? 0.016F : Math.min(0.05F, (now - lastFrameNanos) / 1_000_000_000.0F);
         lastFrameNanos = now;
 
-        if (!isEnabled() || mc == null || mc.thePlayer == null || mc.theWorld == null || mc.currentScreen != null) return;
-        if (requireMouseDown.get() && !Mouse.isButtonDown(0)) return;
-        if (checkBlockBreak.get() && Mouse.isButtonDown(0) && SlateCombatUtil.isLookingAtBlock(mc)) return;
+        if (!isEnabled() || mc == null || mc.thePlayer == null || mc.theWorld == null || mc.currentScreen != null) {
+            resetCarry();
+            return;
+        }
+        if (requireMouseDown.get() && !Mouse.isButtonDown(0)) {
+            resetCarry();
+            return;
+        }
+        if (checkBlockBreak.get() && Mouse.isButtonDown(0) && SlateCombatUtil.isLookingAtBlock(mc)) {
+            resetCarry();
+            return;
+        }
 
         if (limitItems.get()) {
             boolean ok = allowedItems.size() > 0
                     ? SlateCombatUtil.matchesItemList(mc.thePlayer.getHeldItem(), allowedItems)
                     : SlateCombatUtil.isHoldingWeapon(mc.thePlayer);
-            if (!ok) return;
+            if (!ok) {
+                resetCarry();
+                return;
+            }
         }
 
         double eyeX = mc.thePlayer.posX;
@@ -196,10 +239,16 @@ public class AimAssistModule extends Module {
             }
         }
 
-        if (!found) return;
+        if (!found) {
+            resetCarry();
+            return;
+        }
 
         float strafeMult = (strafeIncrease.get() && Math.abs(mc.thePlayer.moveStrafing) > 0.05F) ? 1.25F : 1.0F;
         float dzDeg = deadzone.getFloat();
+
+        float yawStep = 0.0F;
+        float pitchStep = 0.0F;
 
         if (Math.abs(bestYawDiff) > dzDeg) {
             float maxStep = hSpeed.getFloat() * 3.8F * strafeMult * dt;
@@ -207,7 +256,9 @@ public class AimAssistModule extends Module {
                     ? bestYawDiff * Math.min(1.0F, (hSpeed.getFloat() * 0.22F) * strafeMult * dt)
                     : Math.signum(bestYawDiff) * maxStep;
             rawStep = Math.max(-maxStep, Math.min(maxStep, rawStep));
-            mc.thePlayer.rotationYaw += SlateCombatUtil.applyGcd(mc, rawStep);
+            yawStep = stepWithCarry(mc, rawStep, true);
+        } else {
+            yawCarry = 0.0F;
         }
 
         if (aimVertically.get() && Math.abs(bestPitchDiff) > dzDeg) {
@@ -216,8 +267,13 @@ public class AimAssistModule extends Module {
                     ? bestPitchDiff * Math.min(1.0F, (vSpeed.getFloat() * 0.18F) * dt)
                     : Math.signum(bestPitchDiff) * maxV;
             rawV = Math.max(-maxV, Math.min(maxV, rawV));
-            mc.thePlayer.rotationPitch = Math.max(-90.0F, Math.min(90.0F,
-                    mc.thePlayer.rotationPitch + SlateCombatUtil.applyGcd(mc, rawV)));
+            pitchStep = stepWithCarry(mc, rawV, false);
+        } else {
+            pitchCarry = 0.0F;
+        }
+
+        if (yawStep != 0.0F || pitchStep != 0.0F) {
+            SlateCombatUtil.addRotation(mc.thePlayer, yawStep, pitchStep);
         }
     }
 }
