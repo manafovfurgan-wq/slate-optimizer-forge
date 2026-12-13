@@ -24,6 +24,7 @@ import com.slate.module.movement.InvWalkModule;
 import com.slate.module.movement.NoJumpDelayModule;
 import com.slate.module.utility.LocalNickerModule;
 import com.slate.module.utility.PanicModule;
+import com.slate.module.utility.ReachModule;
 import com.slate.module.utility.TargetFilterModule;
 import com.slate.module.visuals.CustomHitColorModule;
 import com.slate.module.visuals.NoFireOverlayModule;
@@ -92,6 +93,7 @@ public class SlateMod {
         client.registerModule(new TargetFilterModule());
         client.registerModule(new LocalNickerModule());
         client.registerModule(new PanicModule());
+        client.registerModule(new ReachModule());
         client.registerModule(new ParodyHudModule());
 
         ProfileManager.get().init();
