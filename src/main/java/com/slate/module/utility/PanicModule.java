@@ -20,7 +20,7 @@ public class PanicModule extends Module {
             "Only checked modules are disabled when Panic is ON; unchecked modules stay untouched.",
             "aim_assist", "autoclicker", "jump_reset", "instant_wtap", "no_hit_delay",
             "god_place", "no_jump_delay", "esp_2d", "hitboxes", "nametags",
-            "invis_hitbox", "item_esp", "mob_esp"
+            "invis_hitbox", "item_esp", "mob_esp", "reach"
     ).hint("Uncheck visual/QoL modules you want to keep running.", "Profile Cycle"));
 
     public final Setting.BoolSetting restoreOnUntoggle = register(new Setting.BoolSetting(
