@@ -11,11 +11,8 @@ import net.minecraft.client.Minecraft;
 
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.InputStreamReader;
-import java.io.OutputStreamWriter;
 import java.io.Reader;
-import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -62,7 +59,9 @@ public class MacroManager {
             if (!dir.exists()) dir.mkdirs();
             configFile = new File(dir, "macros.json");
             load();
-        } catch (Throwable ignored) {}
+        } catch (Throwable t) {
+            System.err.println("[SlateOptimizer] Macro init failed: " + t);
+        }
     }
 
     public List<MacroEntry> getMacros() {
@@ -94,6 +93,7 @@ public class MacroManager {
             save();
         }
     }
+
     public void fireMacro(MacroEntry m, Minecraft mc) {
         if (m == null || mc == null || mc.thePlayer == null || m.message.trim().isEmpty()) return;
         long now = System.currentTimeMillis();
@@ -104,16 +104,20 @@ public class MacroManager {
     }
 
     public void pollInGame(Minecraft mc) {
-        if (mc == null || mc.thePlayer == null || mc.currentScreen != null) return;
+        if (mc == null || mc.thePlayer == null) return;
+        boolean screenOpen = mc.currentScreen != null;
         long now = System.currentTimeMillis();
         for (int i = 0; i < macros.size(); i++) {
             MacroEntry m = macros.get(i);
-            if (!m.enabled || m.keyCode == 0 || m.message.trim().isEmpty()) continue;
-            if (SlateInput.isJustPressed(m.keyCode)) {
-                if (now - m.lastFiredMs >= m.cooldownMs) {
-                    m.lastFiredMs = now;
-                    mc.thePlayer.sendChatMessage(m.message.trim());
-                }
+            if (m.keyCode == 0) continue;
+
+            // Always read the edge so key state stays in sync, even while a screen is open.
+            boolean pressed = SlateInput.isJustPressed(m.keyCode);
+            if (screenOpen || !m.enabled || m.message.trim().isEmpty()) continue;
+
+            if (pressed && now - m.lastFiredMs >= m.cooldownMs) {
+                m.lastFiredMs = now;
+                mc.thePlayer.sendChatMessage(m.message.trim());
             }
         }
     }
@@ -121,9 +125,6 @@ public class MacroManager {
     public void save() {
         if (configFile == null) return;
         try {
-            if (configFile.getParentFile() != null && !configFile.getParentFile().exists()) {
-                configFile.getParentFile().mkdirs();
-            }
             JsonObject root = new JsonObject();
             JsonArray arr = new JsonArray();
             for (int i = 0; i < macros.size(); i++) {
@@ -137,10 +138,10 @@ public class MacroManager {
                 arr.add(o);
             }
             root.add("macros", arr);
-            try (Writer w = new OutputStreamWriter(new FileOutputStream(configFile), StandardCharsets.UTF_8)) {
-                GSON.toJson(root, w);
-            }
-        } catch (Throwable ignored) {}
+            SafeFiles.writeAtomic(configFile, GSON.toJson(root));
+        } catch (Throwable t) {
+            System.err.println("[SlateOptimizer] Macro save failed: " + t);
+        }
     }
 
     public void load() {
@@ -148,7 +149,10 @@ public class MacroManager {
         if (configFile == null || !configFile.exists()) return;
         try (Reader r = new InputStreamReader(new FileInputStream(configFile), StandardCharsets.UTF_8)) {
             JsonElement el = new JsonParser().parse(r);
-            if (el == null || !el.isJsonObject()) return;
+            if (el == null || !el.isJsonObject()) {
+                SafeFiles.backupCorrupt(configFile);
+                return;
+            }
             JsonObject root = el.getAsJsonObject();
             if (!root.has("macros") || !root.get("macros").isJsonArray()) return;
             for (JsonElement item : root.getAsJsonArray("macros")) {
@@ -163,6 +167,9 @@ public class MacroManager {
                     macros.add(new MacroEntry(lbl, msg, key, en, cd));
                 }
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable t) {
+            System.err.println("[SlateOptimizer] Could not read macros.json: " + t);
+            SafeFiles.backupCorrupt(configFile);
+        }
     }
 }
