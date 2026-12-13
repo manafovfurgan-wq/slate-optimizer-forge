@@ -54,6 +54,18 @@ public abstract class Module {
         return null;
     }
 
+    /**
+     * Value to write into a saved profile. While Legit mode is active the live settings hold the preset,
+     * so the user's own (backed-up) values are saved instead and survive a restart.
+     */
+    public JsonElement getSettingJsonForSave(Setting s) {
+        if (legitMode) {
+            JsonElement backup = customBackup.get(s.id);
+            if (backup != null) return backup;
+        }
+        return s.toJson();
+    }
+
     public boolean isEnabled() { return enabled; }
 
     public void setEnabled(boolean state) {
