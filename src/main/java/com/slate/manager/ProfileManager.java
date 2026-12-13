@@ -12,11 +12,8 @@ import net.minecraft.client.Minecraft;
 
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.InputStreamReader;
-import java.io.OutputStreamWriter;
 import java.io.Reader;
-import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -49,6 +46,11 @@ public class ProfileManager {
 
         loadGlobalUiState();
         if (!loadProfileInternal(activeProfile, false)) {
+            // If the file exists but could not be read, keep a backup before defaults are written over it.
+            File existing = new File(profilesDir, sanitizeName(activeProfile) + ".json");
+            if (existing.exists()) {
+                SafeFiles.backupCorrupt(existing);
+            }
             saveActiveProfile();
         }
     }
@@ -164,7 +166,9 @@ public class ProfileManager {
                 saveActiveProfile();
                 return true;
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable t) {
+            System.err.println("[SlateOptimizer] Profile import failed: " + t);
+        }
         return false;
     }
 
@@ -184,7 +188,8 @@ public class ProfileManager {
             List<Setting> sList = m.getSettings();
             for (int j = 0; j < sList.size(); j++) {
                 Setting s = sList.get(j);
-                sets.add(s.id, s.toJson());
+                // While Legit mode is on this returns the user's own backed-up value, not the preset.
+                sets.add(s.id, m.getSettingJsonForSave(s));
             }
             mo.add("settings", sets);
             mods.add(m.id, mo);
@@ -201,6 +206,10 @@ public class ProfileManager {
             Module m = list.get(i);
             if (!mods.has(m.id) || !mods.get(m.id).isJsonObject()) continue;
             JsonObject mo = mods.getAsJsonObject(m.id);
+
+            // Leave Legit mode first so incoming values replace the user's settings, not the preset.
+            if (m.isLegitMode()) m.setLegitMode(false);
+
             if (mo.has("key")) m.setKeyCode(mo.get("key").getAsInt());
             if (mo.has("favorite")) m.setFavorite(mo.get("favorite").getAsBoolean());
             if (mo.has("settings") && mo.get("settings").isJsonObject()) {
@@ -288,12 +297,7 @@ public class ProfileManager {
     }
 
     private static void writeJson(File file, JsonObject obj) {
-        if (file.getParentFile() != null && !file.getParentFile().exists()) {
-            file.getParentFile().mkdirs();
-        }
-        try (Writer w = new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8)) {
-            GSON.toJson(obj, w);
-        } catch (Throwable ignored) {}
+        SafeFiles.writeAtomic(file, GSON.toJson(obj));
     }
 
     private static JsonObject readJson(File file) {
@@ -301,7 +305,8 @@ public class ProfileManager {
         try (Reader r = new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8)) {
             JsonElement el = new JsonParser().parse(r);
             return (el != null && el.isJsonObject()) ? el.getAsJsonObject() : null;
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            System.err.println("[SlateOptimizer] Could not read " + file.getName() + ": " + t);
             return null;
         }
     }
