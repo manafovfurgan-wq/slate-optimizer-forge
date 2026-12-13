@@ -12,13 +12,19 @@ import java.util.Locale;
 public class ReachModule extends Module {
     public final Setting.NumberSetting reach = register(new Setting.NumberSetting(
             "reach", "Reach (blocks)",
-            "Block interaction distance. Vanilla is 5.0 in creative and 4.5 in survival. Adjustable in 0.1 steps.",
+            "Interaction distance in blocks. Adjustable in 0.1 steps from 3.0 to 8.0.",
             3.0D, 8.0D, 5.0D, 0.1D, ""
-    ).hint("Set 3.0 for tight precision building, or 7.0+ to reach far builds.", "GodPlace"));
+    ).hint("Set 3.0 for tight precision, or 6.0+ to hit from further away.", "TargetFilter"));
 
     public final Setting.BoolSetting affectEntities = register(new Setting.BoolSetting(
             "affect_entities", "Affect Entities",
-            "Also applies the reach value to hitting entities (default off = blocks only).",
+            "Applies the reach value to entity targeting (hitting players and mobs).",
+            true
+    ));
+
+    public final Setting.BoolSetting affectBlocks = register(new Setting.BoolSetting(
+            "affect_blocks", "Affect Blocks",
+            "Also applies the reach value to blocks. Off = blocks keep vanilla reach (5.0 creative / 4.5 survival).",
             false
     ));
 
@@ -39,8 +45,9 @@ public class ReachModule extends Module {
 
     public ReachModule() {
         super("reach", "Reach", Category.UTILITY,
-                "Overrides PlayerControllerMP.getBlockReachDistance via Mixin so block targeting, breaking and placing use your chosen distance (3.0 - 8.0, 0.1 steps).\n\n" +
-                "- Affect Entities: also applies the distance to entity targeting.\n" +
+                "Adjustable reach in 0.1 steps (3.0 - 8.0).\n\n" +
+                "- Affect Entities: the slider controls how far away you can target entities.\n" +
+                "- Affect Blocks: when off (default), block reach stays vanilla so building is unaffected. When on, block targeting, breaking and placing also use the slider.\n" +
                 "- Keybinds: optional in-game +/- 0.1 nudges with an on-screen toast.\n\n" +
                 "Note: servers enforce their own limits, so values above ~6 may be rejected outside singleplayer.");
     }
@@ -56,6 +63,10 @@ public class ReachModule extends Module {
 
     public boolean shouldAffectEntities() {
         return affectEntities.get();
+    }
+
+    public boolean shouldAffectBlocks() {
+        return affectBlocks.get();
     }
 
     @Override
