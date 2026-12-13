@@ -3,6 +3,7 @@ package com.slate.module.movement;
 import com.slate.core.Category;
 import com.slate.core.Module;
 import com.slate.core.Setting;
+import com.slate.core.SlateCombatUtil;
 import com.slate.ui.SlateClickGuiScreen;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiChat;
@@ -11,9 +12,12 @@ import net.minecraft.client.gui.GuiRepair;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.gui.GuiScreenBook;
 import net.minecraft.client.gui.inventory.GuiContainer;
+import net.minecraft.client.gui.inventory.GuiContainerCreative;
 import net.minecraft.client.gui.inventory.GuiEditSign;
 import net.minecraft.client.settings.KeyBinding;
+import net.minecraft.creativetab.CreativeTabs;
 import org.lwjgl.input.Keyboard;
+import org.lwjgl.input.Mouse;
 
 public class InvWalkModule extends Module {
     public final Setting.BoolSetting allowJump = register(new Setting.BoolSetting("jump", "Allow Jump (Space)", "Lets you jump while inside inventories.", true));
@@ -28,7 +32,7 @@ public class InvWalkModule extends Module {
     public InvWalkModule() {
         super("inv_walk", "InvWalk", Category.MOVEMENT,
                 "Walk, jump, sprint, and rotate camera while refilling potions or organizing inventory.\n\n" +
-                "Hard-guarded against Chat, Signs, Anvils, Command Blocks, Books, and Slate.gg text inputs. Cleanly releases all keys on disable.");
+                "Hard-guarded against Chat, Signs, Anvils, Command Blocks, Books, the creative search box, and Slate.gg text inputs. Cleanly releases all keys on disable.");
     }
 
     @Override
@@ -63,10 +67,15 @@ public class InvWalkModule extends Module {
 
         if (arrowCamera.get()) {
             float spd = arrowSpeed.getFloat();
-            if (Keyboard.isKeyDown(Keyboard.KEY_LEFT))  mc.thePlayer.rotationYaw -= spd;
-            if (Keyboard.isKeyDown(Keyboard.KEY_RIGHT)) mc.thePlayer.rotationYaw += spd;
-            if (Keyboard.isKeyDown(Keyboard.KEY_UP))    mc.thePlayer.rotationPitch = Math.max(-90.0F, mc.thePlayer.rotationPitch - spd * 0.75F);
-            if (Keyboard.isKeyDown(Keyboard.KEY_DOWN))  mc.thePlayer.rotationPitch = Math.min(90.0F, mc.thePlayer.rotationPitch + spd * 0.75F);
+            float dYaw = 0.0F;
+            float dPitch = 0.0F;
+            if (Keyboard.isKeyDown(Keyboard.KEY_LEFT))  dYaw -= spd;
+            if (Keyboard.isKeyDown(Keyboard.KEY_RIGHT)) dYaw += spd;
+            if (Keyboard.isKeyDown(Keyboard.KEY_UP))    dPitch -= spd * 0.75F;
+            if (Keyboard.isKeyDown(Keyboard.KEY_DOWN))  dPitch += spd * 0.75F;
+            if (dYaw != 0.0F || dPitch != 0.0F) {
+                SlateCombatUtil.addRotation(mc.thePlayer, dYaw, dPitch);
+            }
         }
     }
 
@@ -82,13 +91,27 @@ public class InvWalkModule extends Module {
 
     private static boolean isTypingScreen(GuiScreen s) {
         if (s instanceof SlateClickGuiScreen) return SlateClickGuiScreen.isTextFocused();
+        if (s instanceof GuiContainerCreative) {
+            // Only the Search tab has a text box; other creative tabs are safe to walk in.
+            return ((GuiContainerCreative) s).getSelectedTabIndex() == CreativeTabs.tabAllSearch.getTabIndex();
+        }
         return s instanceof GuiChat || s instanceof GuiEditSign || s instanceof GuiCommandBlock
                 || s instanceof GuiRepair || s instanceof GuiScreenBook;
     }
 
+    /** Minecraft keybinds: positive = keyboard key, negative = mouse button (-100 = left click). */
+    private static boolean isCodeDown(int code) {
+        if (code > 0) return Keyboard.isKeyDown(code);
+        if (code < 0) {
+            int btn = code + 100;
+            return btn >= 0 && btn < Mouse.getButtonCount() && Mouse.isButtonDown(btn);
+        }
+        return false;
+    }
+
     private static void applyPhysical(KeyBinding kb) {
         int code = kb.getKeyCode();
-        KeyBinding.setKeyBindState(code, code > 0 && Keyboard.isKeyDown(code));
+        KeyBinding.setKeyBindState(code, isCodeDown(code));
     }
 
     private static void syncPhysical(Minecraft mc) {
