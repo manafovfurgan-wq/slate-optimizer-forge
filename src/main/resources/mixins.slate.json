@@ -10,6 +10,7 @@
     "MixinEntityRenderer",
     "MixinRendererLivingEntity",
     "MixinItemRenderer",
-    "MixinEntityPlayer"
+    "MixinEntityPlayer",
+    "MixinPlayerControllerMP"
   ]
 }
