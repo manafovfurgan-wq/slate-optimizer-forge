@@ -85,15 +85,35 @@ public class SlateCombatUtil {
         return best;
     }
 
+    /** Size of one step on Minecraft 1.8.9's mouse sensitivity grid (0 if unavailable). */
+    public static float getGcdStep(Minecraft mc) {
+        if (mc == null || mc.gameSettings == null) return 0.0F;
+        float f = mc.gameSettings.mouseSensitivity * 0.6F + 0.2F;
+        return f * f * f * 1.2F;
+    }
+
     /**
      * Quantizes a rotation delta onto Minecraft 1.8.9's exact mouse sensitivity grid (GCD).
      * Eliminates robotic sub-pixel jitter and aligns turns with your real mouse sensitivity.
      */
     public static float applyGcd(Minecraft mc, float rawDelta) {
-        if (mc == null || mc.gameSettings == null) return rawDelta;
-        float f = mc.gameSettings.mouseSensitivity * 0.6F + 0.2F;
-        float gcd = f * f * f * 1.2F;
+        float gcd = getGcdStep(mc);
         if (gcd < 0.0001F) return rawDelta;
         return Math.round(rawDelta / gcd) * gcd;
+    }
+
+    /**
+     * Rotates the player the same way vanilla mouse look does: the previous rotation moves by the same
+     * amount, so the interpolated camera turns smoothly instead of lagging or jittering.
+     */
+    public static void addRotation(EntityPlayer player, float deltaYaw, float deltaPitch) {
+        if (player == null) return;
+        player.rotationYaw += deltaYaw;
+        player.prevRotationYaw += deltaYaw;
+
+        float oldPitch = player.rotationPitch;
+        float newPitch = Math.max(-90.0F, Math.min(90.0F, oldPitch + deltaPitch));
+        player.rotationPitch = newPitch;
+        player.prevRotationPitch += newPitch - oldPitch;
     }
 }
