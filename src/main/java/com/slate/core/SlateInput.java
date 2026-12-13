@@ -10,7 +10,14 @@ import java.util.List;
 import java.util.Map;
 
 public class SlateInput {
-    private static final Map<Integer, Boolean> PREV_DOWN = new HashMap<Integer, Boolean>();
+    private static class KeyState {
+        boolean prevDown = false;
+        boolean edge = false;
+        long stamp = -1L;
+    }
+
+    private static final Map<Integer, KeyState> STATES = new HashMap<Integer, KeyState>();
+    private static long tickStamp = 0L;
     private static long lastMenuTapMs = 0L;
     private static Runnable menuOpenAction = null;
 
@@ -35,13 +42,24 @@ public class SlateInput {
         }
     }
 
+    /**
+     * True only on the tick the key went down. The result is computed once per tick and cached per key,
+     * so several features (module bind, macro, pause key) can read the same key without hiding the press from each other.
+     */
     public static boolean isJustPressed(int code) {
         if (code == 0) return false;
-        boolean down = isBindDown(code);
-        Boolean prev = PREV_DOWN.get(code);
-        boolean wasDown = (prev != null) && prev.booleanValue();
-        PREV_DOWN.put(code, Boolean.valueOf(down));
-        return down && !wasDown;
+        KeyState s = STATES.get(code);
+        if (s == null) {
+            s = new KeyState();
+            STATES.put(code, s);
+        }
+        if (s.stamp != tickStamp) {
+            boolean down = isBindDown(code);
+            s.edge = down && !s.prevDown;
+            s.prevDown = down;
+            s.stamp = tickStamp;
+        }
+        return s.edge;
     }
 
     public static String getBindName(int code) {
@@ -60,12 +78,19 @@ public class SlateInput {
     public static void poll(Minecraft mc) {
         if (mc == null || mc.thePlayer == null) return;
 
+        tickStamp++;
         SlateClient client = SlateClient.get();
+        List<Module> modules = client.getModules();
 
-        // Only trigger global hotkeys when no screen is open
+        // While a screen is open, keep key state in sync (but trigger nothing) so a key that is still
+        // held when the screen closes is not treated as a fresh press.
         if (mc.currentScreen != null) {
             isJustPressed(client.menuKeyCode);
             if (client.profileCycleKeyCode != 0) isJustPressed(client.profileCycleKeyCode);
+            for (int i = 0; i < modules.size(); i++) {
+                int key = modules.get(i).getKeyCode();
+                if (key != 0) isJustPressed(key);
+            }
             return;
         }
 
@@ -90,7 +115,6 @@ public class SlateInput {
         }
 
         // Module toggle hotkeys
-        List<Module> modules = client.getModules();
         for (int i = 0; i < modules.size(); i++) {
             Module m = modules.get(i);
             int key = m.getKeyCode();
